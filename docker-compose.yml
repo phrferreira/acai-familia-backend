@@ -26,7 +26,7 @@ services:
       retries: 10
   redis:
     image: redis:7-alpine
-    # appendonly: o teto diário do Gemini não zera se o container reiniciar.
+    # appendonly: contadores de rate limit não zeram se o container reiniciar.
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - redisdata:/data
@@ -53,7 +53,7 @@ services:
         condition: service_healthy
     ports:
       - "8000:8000"
-  # Consome a fila do bot (a API só grava a mensagem e responde 200).
+  # Manutenção periódica (limpa refresh tokens e dispositivos vencidos).
   worker:
     <<: *app
     command: ["python", "-m", "app.worker"]
@@ -62,32 +62,6 @@ services:
         condition: service_completed_successfully
       redis:
         condition: service_healthy
-  # Login por QR code (WHATSAPP_PROVIDER=evolution). Só sobe com:
-  #   docker compose --profile qrcode up -d
-  # Gateway NÃO oficial (Baileys): viola os termos do WhatsApp, o número pode ser banido.
-  # Usa o mesmo PostgreSQL, em um schema próprio. NÃO foi validado contra uma imagem real
-  # nesta entrega: confira as variáveis na documentação da versão que for usar.
-  evolution-api:
-    profiles: ["qrcode"]
-    image: atendai/evolution-api:v2.2.3
-    restart: unless-stopped
-    environment:
-      SERVER_URL: http://evolution-api:8080
-      AUTHENTICATION_API_KEY: ${EVOLUTION_API_KEY:-}
-      DATABASE_ENABLED: "true"
-      DATABASE_PROVIDER: postgresql
-      DATABASE_CONNECTION_URI: postgresql://acai:acai@db:5432/acai?schema=evolution_api
-      DATABASE_SAVE_DATA_INSTANCE: "true"
-      DATABASE_SAVE_DATA_NEW_MESSAGE: "false"
-      CACHE_REDIS_ENABLED: "false"
-      CACHE_LOCAL_ENABLED: "true"
-    volumes:
-      - evolution_instances:/evolution/instances
-    depends_on:
-      db:
-        condition: service_healthy
-    # Sem `ports`: só a API (mesma rede do compose) fala com o gateway.
 volumes:
   pgdata:
   redisdata:
-  evolution_instances:

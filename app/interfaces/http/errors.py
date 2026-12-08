@@ -2,16 +2,13 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from app.domain.exceptions import (
-    AssinaturaInvalida,
     CodigoPareamentoInvalido,
-    ConexaoNaoSuportada,
     CredenciaisInvalidas,
     DispositivoNaoEncontrado,
     EmailJaCadastrado,
     EstoqueInsuficiente,
     EstoqueInsuficienteNoFechamento,
     FichaTecnicaInvalida,
-    GatewayIndisponivel,
     ItemComandaInvalido,
     MuitasTentativas,
     NaoEncontrado,
@@ -170,22 +167,6 @@ def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(DispositivoNaoEncontrado)
     async def _dispositivo(_: Request, __: DispositivoNaoEncontrado) -> JSONResponse:
         return _resp(404, "dispositivo_nao_encontrado", "Dispositivo não encontrado")
-
-    @app.exception_handler(AssinaturaInvalida)
-    async def _assinatura(_: Request, __: AssinaturaInvalida) -> JSONResponse:
-        return _resp(403, "assinatura_invalida", "Assinatura inválida")
-
-    @app.exception_handler(ConexaoNaoSuportada)
-    async def _conexao_nao_suportada(_: Request, __: ConexaoNaoSuportada) -> JSONResponse:
-        return _resp(
-            409,
-            "conexao_nao_suportada",
-            "A conexão por QR code exige WHATSAPP_PROVIDER=evolution",
-        )
-
-    @app.exception_handler(GatewayIndisponivel)
-    async def _gateway_indisponivel(_: Request, __: GatewayIndisponivel) -> JSONResponse:
-        return _resp(502, "gateway_indisponivel", "O gateway do WhatsApp não respondeu")
 
     @app.exception_handler(EmailJaCadastrado)
     async def _email(_: Request, __: EmailJaCadastrado) -> JSONResponse:

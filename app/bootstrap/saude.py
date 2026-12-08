@@ -4,9 +4,7 @@ Os routers só chamam estas funções; não importam `infrastructure`.
 """
 
 import asyncio
-import contextlib
 import hmac
-from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 
@@ -16,7 +14,7 @@ from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.bootstrap.container import build_uow, get_broadcaster, get_redis
+from app.bootstrap.container import get_broadcaster, get_redis
 from app.config import Settings
 from app.infrastructure.observabilidade import metricas
 from app.infrastructure.redis.cliente import ERROS_REDIS, registrar_falha_redis
@@ -78,12 +76,7 @@ def metricas_autorizadas(settings: Settings, authorization: str | None) -> bool:
     return hmac.compare_digest((authorization or "").encode(), esperado.encode())
 
 
-async def renderizar_metricas(session: AsyncSession) -> bytes:
-    """Atualiza os gauges lidos na hora do scrape (fila e SSE) e devolve o texto Prometheus."""
-    with contextlib.suppress(Exception):  # sem banco o gauge fica no último valor; /ready acusa
-        async with asyncio.timeout(_TIMEOUT_DB_S):
-            fila = await build_uow(session).bot.estatisticas_fila(datetime.now(UTC))
-        metricas.BOT_FILA_PENDENTE.set(fila.pendentes)
-        metricas.BOT_FILA_MAIS_ANTIGA.set(fila.mais_antiga_s or 0)
+async def renderizar_metricas() -> bytes:
+    """Atualiza o gauge lido na hora do scrape (SSE) e devolve o texto Prometheus."""
     metricas.SSE_INSCRITOS.set(get_broadcaster().inscritos)
     return metricas.renderizar()

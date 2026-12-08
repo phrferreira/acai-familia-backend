@@ -7,7 +7,7 @@ réplicas da API e N workers, mas não exige).
 ```
 internet ──443──> caddy ──> api ─┬─> db (PostgreSQL)      rede interna `dados`
                                  └─> redis                (sem porta publicada no host)
-                          worker ─┬─> db, redis, Meta, Gemini
+                          worker ─┬─> db, redis
 ```
 
 Convenções dos comandos abaixo (no servidor, dentro do diretório da aplicação):
@@ -19,7 +19,7 @@ C="docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod"
 ## 1. Primeira instalação
 
 1. Servidor com Docker e Compose; portas 80 e 443 liberadas (e **só** elas).
-2. DNS do `DOMINIO` apontando para o IP do servidor (a Meta exige HTTPS público no webhook).
+2. DNS do `DOMINIO` apontando para o IP do servidor (o Caddy emite o HTTPS).
 3. `cp deploy/.env.prod.example deploy/.env.prod` e preencher **todos** os valores (o compose
    recusa subir sem senha de banco/Redis). Gere segredos com
    `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
@@ -32,8 +32,8 @@ C="docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod"
    (`docker network inspect <projeto>_web`).
 
 A API **não sobe** em produção sem `REDIS_URL`, `ALLOWED_HOSTS`, `METRICS_TOKEN` (com métricas
-ligadas), `SECRET_KEY` real, CORS sem `*`/`localhost`, `TRUSTED_PROXIES` sem `*` e, com o bot
-ligado, os segredos da Meta/Gemini. O erro aparece no log do container.
+ligadas), `SECRET_KEY` real, CORS sem `*`/`localhost`, `TRUSTED_PROXIES` sem `*`. O erro
+aparece no log do container.
 
 ## 2. Deploy
 
@@ -56,7 +56,12 @@ export TAG=v1.2.3 && sh deploy/deploy.sh "$TAG"
 Durante o deploy a versão antiga do código roda contra o banco já migrado. Por isso toda
 migration é **aditiva**: coluna nova nullable ou com default, tabela nova, índice novo. Remover
 ou renomear coluna exige **duas releases**: (1) o código para de usar, (2) a migration remove.
-Toda migration tem `downgrade`, testado no CI (`0012 → 0010 → head`).
+Toda migration tem `downgrade`, testado no CI (`0014 → 0012 → head`).
+
+**Exceção: a `0014` (remoção do bot do WhatsApp) é destrutiva**: apaga `whatsapp_mensagens` e
+`conversas_whatsapp` (o `downgrade` só recria as tabelas, vazias). A imagem anterior ainda tem o bot e
+quebraria contra o banco migrado, então **não volte para uma tag anterior à remoção do bot** depois
+dessa migration; se precisar, restaure o backup. Faça um backup (seção 5) antes deste deploy.
 
 ### Nota de release da Fase 6
 
@@ -83,9 +88,6 @@ e só depois volte a imagem.
 | Segredo | Como rotacionar | Efeito |
 |---|---|---|
 | `SECRET_KEY` | trocar no `.env.prod`, `$C up -d api worker` | **derruba todas as sessões** (access e refresh deixam de validar); todos relogam. Aceitável. |
-| Token da Meta (`WHATSAPP_ACCESS_TOKEN`) | gerar novo token permanente do usuário de sistema, trocar, `$C up -d worker` | enquanto o antigo valer, nada muda; com o token expirado/errado o bot não responde (seção 6) |
-| `WHATSAPP_APP_SECRET` / `WHATSAPP_VERIFY_TOKEN` | trocar no painel da Meta **e** no `.env.prod`, `$C up -d api` | webhook devolve 403 entre uma troca e a outra: faça as duas juntas |
-| `GEMINI_API_KEY` | trocar, `$C up -d worker` | sem efeito para o cliente |
 | `POSTGRES_PASSWORD` / `REDIS_PASSWORD` | trocar no `.env.prod`; para o Postgres, também `ALTER USER acai PASSWORD '...'` antes de reiniciar | reinício de `api`/`worker` |
 | `METRICS_TOKEN` | trocar e atualizar o scraper | só o Prometheus é afetado |
 
@@ -121,53 +123,17 @@ entrar em produção e registre aqui a data: `____/____/______`.
 
 ## 6. Incidentes
 
-### Fila do bot parada (mensagens `recebida` envelhecendo)
-
-Sintomas: `GET /bot/status` com `fila_pendente > 0` e `mais_antiga_s` crescendo, ou
-`worker_ativo = false`.
-
-1. `$C ps worker` e `$C logs --tail 100 worker` (logs JSON; filtre por `"nivel":"ERROR"`).
-2. Worker fora: `$C up -d worker`. Nada se perde: a fila é a tabela `whatsapp_mensagens`.
-3. Mensagem `processando` há mais de `BOT_WORKER_TIMEOUT_S` (120 s) volta sozinha para a fila; após
-   `BOT_WORKER_MAX_TENTATIVAS` (3) vira `falhou` (`tentativas_esgotadas`) e o painel recebe o
-   aviso `falha_processamento`. Reprocessar à mão: o cliente manda de novo, ou o atendente lança
-   a comanda.
-4. Uma mensagem presa **bloqueia só as seguintes do mesmo número** (ordem por cliente).
-5. Reprocessar a comanda nunca a duplica: se a mensagem já tem `comanda_id`, só a confirmação é
-   reenviada.
-
-### Gemini fora ou erro de cota
-
-O bot passa o cliente ao atendente (`humano`) e o painel recebe `falha_gemini`/`teto_gemini`.
-Confira `gemini_chamadas_total{resultado}` e a cota na conta do Google. O teto diário
-(`BOT_GEMINI_MAX_DIA`) está no Redis e **não zera ao reiniciar a API**. Para liberar mais hoje:
-suba `BOT_GEMINI_MAX_DIA` e reinicie `api`/`worker` (a chave do dia é `...:gemini:AAAA-MM-DD`).
-
 ### Redis fora do ar
 
 | Componente | Comportamento |
 |---|---|
 | Login e `/auth/refresh` | limite em memória por réplica (loga `ERROR`); o login segue |
-| Limitador do bot | memória local |
-| **Teto do Gemini** | **fail-closed**: bot passa tudo para o atendente (protege o custo) |
-| SSE | sem tempo real entre réplicas; o painel segue válido por `GET /comandas?origem=whatsapp&status=aberta` |
+| SSE | sem tempo real entre réplicas; o painel segue válido por `GET /comandas?status=aberta` |
+| Lock da manutenção | o worker pula o ciclo (sem Redis não há exclusão entre workers) |
 | `/ready` | 503 (o deploy não conclui) |
-| `worker_ativo` em `/bot/status` | `null` |
 
-Ação: `$C up -d redis` (o volume `redisdata` tem `appendonly`, o teto do dia sobrevive). Sessões
+Ação: `$C up -d redis` (o volume `redisdata` tem `appendonly`). Sessões
 **não** dependem do Redis (ficam no PostgreSQL).
-
-### Token da Meta expirado ou inválido
-
-Sintoma: `whatsapp_envios_total{resultado="falha"}` subindo, mensagens com `resposta_status =
-falhou`, aviso `falha_envio` no painel (as comandas são criadas normalmente). Gere um token
-permanente (usuário de sistema), troque `WHATSAPP_ACCESS_TOKEN`, `$C up -d worker`.
-
-### Número da Meta bloqueado/limitado
-
-Os envios falham como acima. Veja o status do número no WhatsApp Manager. Enquanto isso o
-atendimento é manual: o painel continua listando comandas; defina `BOT_ATIVO=false` para o
-webhook seguir gravando e ignorando mensagens sem responder.
 
 ### Reuso de refresh token detectado
 
@@ -184,16 +150,10 @@ $C run --rm -it api python -m scripts.create_admin
 E-mail novo cria o admin; e-mail existente **redefine a senha, reativa e revoga todas as sessões**
 (auditado como `redefinir_senha_via_script`).
 
-### Retenção LGPD à mão
-
-O worker já anula o texto das mensagens mais antigas que `BOT_RETENCAO_DIAS` a cada
-`MANUTENCAO_INTERVALO_MIN`. Manual: `$C run --rm api python -m scripts.limpar_mensagens_bot`.
-
 ## 7. Observabilidade
 
 - **Logs**: JSON, um por linha (`ts`, `nivel`, `logger`, `msg`, `request_id`, `usuario_id`, e no
-  acesso `metodo`, `rota` (template), `status`, `duracao_ms`). Sem token, senha, e-mail, número ou
-  texto de mensagem, e **sem query string**. Pelo `request_id` (header `X-Request-ID` da resposta)
+  acesso `metodo`, `rota` (template), `status`, `duracao_ms`). Sem token, senha, e-mail nem número, e **sem query string**. Pelo `request_id` (header `X-Request-ID` da resposta)
   acha-se a requisição e o traceback de um 500: `docker logs ... | grep <request_id>`.
 - **Saúde**: `GET /health` (liveness, estático) e `GET /ready` (banco, Redis, `alembic_version`
   no head; 503 com booleanos, sem detalhe).
@@ -205,12 +165,9 @@ O worker já anula o texto das mensagens mais antigas que `BOT_RETENCAO_DIAS` a 
 
 | Alerta | Condição |
 |---|---|
-| Fila parada | `bot_fila_mais_antiga_segundos > 300` |
-| Worker fora | `worker_ativo = false` em `/bot/status` por > 2 min |
+| Worker fora | `$C ps worker` não está `running` (o worker não expõe métricas nem healthcheck) |
 | Taxa de 5xx | `sum(rate(http_requests_total{status=~"5.."}[5m])) / sum(rate(http_requests_total[5m])) > 0.02` |
 | Reuso de refresh | `increase(refresh_reuso_total[10m]) > 0` |
-| Teto do Gemini | `chamadas_gemini_hoje / teto_gemini_dia >= 0.8` (`/bot/status`) |
-| Falha de envio | `rate(whatsapp_envios_total{resultado="falha"}[10m]) > 0` |
 | Redis | `increase(redis_falhas_total[5m]) > 0` |
 | `/ready` falhando | 503 por > 1 min |
 | Disco | uso do volume do banco e do backup > 80 % |

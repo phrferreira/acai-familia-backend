@@ -1,6 +1,7 @@
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from typing import Protocol
 
-from app.application.bot.ports import BotRepository
 from app.application.caixa.ports import CaixaRepository
 from app.application.cardapio.ports import CardapioRepository
 from app.application.comandas.ports import ComandaRepository
@@ -42,9 +43,6 @@ class UnitOfWork(Protocol):
     def financeiro(self) -> FinanceiroRepository: ...
 
     @property
-    def bot(self) -> BotRepository: ...
-
-    @property
     def refresh_tokens(self) -> RefreshTokenRepository: ...
 
     @property
@@ -55,3 +53,7 @@ class UnitOfWork(Protocol):
 
     async def commit(self) -> None: ...
     async def rollback(self) -> None: ...
+
+
+# Abre uma UoW (e a sessão por trás) e a fecha ao sair: o worker e os avisos abrem uma por uso.
+UowFactory = Callable[[], AbstractAsyncContextManager[UnitOfWork]]

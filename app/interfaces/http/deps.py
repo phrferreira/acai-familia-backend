@@ -6,14 +6,6 @@ from typing import Annotated
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from app.application.bot.ports import SegurancaWebhook
-from app.application.bot.use_cases.conexao import (
-    DesconectarConexao,
-    IniciarConexao,
-    ObterConexao,
-)
-from app.application.bot.use_cases.consulta import ListarMensagens, ObterStatusBot
-from app.application.bot.use_cases.receber_mensagem import ReceberMensagens
 from app.application.caixa.use_cases.movimentos import RegistrarMovimento
 from app.application.caixa.use_cases.sessoes import (
     AbrirCaixa,
@@ -122,24 +114,15 @@ from app.bootstrap.container import (
     get_atualizar_usuario,
     get_autenticar_usuario,
     get_criar_usuario,
-    get_desconectar_conexao,
     get_fluxo_eventos,
     get_hoje,
-    get_iniciar_conexao,
-    get_listar_mensagens,
     get_listar_usuarios,
     get_logout,
     get_logout_todos,
-    get_obter_conexao,
     get_obter_usuario,
-    get_receber_mensagens,
-    get_receber_mensagens_evolution,
     get_redefinir_senha,
     get_refresh_throttle,
     get_renovar_token,
-    get_seguranca_evolution,
-    get_seguranca_webhook,
-    get_status_bot,
 )
 from app.domain.dispositivos.entidades import Dispositivo
 from app.domain.exceptions import PermissaoNegada, TokenInvalido
@@ -259,16 +242,7 @@ AtualizarLancamentoDep = Annotated[AtualizarLancamento, Depends(caso_de_uso(Atua
 BaixarLancamentoDep = Annotated[BaixarLancamento, Depends(caso_de_uso(BaixarLancamento))]
 CancelarLancamentoDep = Annotated[CancelarLancamento, Depends(caso_de_uso(CancelarLancamento))]
 
-# --- bot do WhatsApp ---
-SegurancaWebhookDep = Annotated[SegurancaWebhook, Depends(get_seguranca_webhook)]
-ReceberMensagensDep = Annotated[ReceberMensagens, Depends(get_receber_mensagens)]
-ListarMensagensDep = Annotated[ListarMensagens, Depends(get_listar_mensagens)]
-ObterStatusBotDep = Annotated[ObterStatusBot, Depends(get_status_bot)]
-SegurancaEvolutionDep = Annotated[SegurancaWebhook, Depends(get_seguranca_evolution)]
-ReceberMensagensEvolutionDep = Annotated[ReceberMensagens, Depends(get_receber_mensagens_evolution)]
-ObterConexaoDep = Annotated[ObterConexao, Depends(get_obter_conexao)]
-IniciarConexaoDep = Annotated[IniciarConexao, Depends(get_iniciar_conexao)]
-DesconectarConexaoDep = Annotated[DesconectarConexao, Depends(get_desconectar_conexao)]
+# --- avisos (SSE) ---
 FluxoEventosDep = Annotated[FluxoEventos, Depends(get_fluxo_eventos)]
 
 # --- dashboard (somente leitura) ---

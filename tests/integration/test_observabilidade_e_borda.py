@@ -117,10 +117,10 @@ async def test_log_de_acesso_usa_template_e_nunca_a_query_string(
     montar: MontarApp, capturar_log: Any
 ) -> None:
     async with _cliente(montar()) as c:
-        await c.get("/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=SEGREDO-NA-URL&x=1")
+        await c.get("/health?hub.mode=subscribe&hub.verify_token=SEGREDO-NA-URL&x=1")
         await c.get("/usuarios/12345")
     linhas = [x for x in capturar_log() if x.get("msg") == "requisição"]
-    assert {x["rota"] for x in linhas} == {"/webhooks/whatsapp", "/usuarios/{usuario_id}"}
+    assert {x["rota"] for x in linhas} == {"/health", "/usuarios/{usuario_id}"}
     bruto = json.dumps(linhas)
     assert "SEGREDO-NA-URL" not in bruto and "12345" not in bruto
     for x in linhas:
@@ -231,8 +231,6 @@ async def test_metrics_exige_token_e_usa_rota_por_template(montar: MontarApp) ->
     for nome in (
         "http_requests_total",
         "http_request_duration_seconds",
-        "bot_fila_pendente",
-        "bot_fila_mais_antiga_segundos",
         "sse_inscritos",
         "refresh_reuso_total",
         "login_falhas_total",

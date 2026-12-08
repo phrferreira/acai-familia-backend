@@ -8,8 +8,8 @@ import asyncio
 import logging
 from typing import ClassVar, Literal, Protocol
 
-from app.application.bot.ports import EventoAtendente, Notificador
-from app.application.bot.use_cases.worker import UowFactory
+from app.application.shared.avisos import EventoAtendente, Notificador
+from app.application.unit_of_work import UowFactory
 from app.domain.dispositivos.entidades import AssinaturaPush
 
 _log = logging.getLogger("app.push")
@@ -24,17 +24,10 @@ class EnviadorPush(Protocol):
 
 
 def mensagem_push(evento: EventoAtendente) -> dict[str, str]:
-    """Título e corpo do aviso. Sem telefone nem texto do cliente (só o que o SSE já expõe)."""
+    """Título e corpo do aviso: o que o emissor pôs em `titulo` e `corpo` dos dados (nunca
+    telefone nem texto do cliente). Sem eles, um aviso genérico."""
     d = evento.dados
-    if evento.tipo == "pedido_whatsapp":
-        itens = d.get("qtd_itens", 0)
-        corpo = f"{d.get('cliente_nome', 'Cliente')} · {itens} item(ns) · R$ {d.get('total', '')}"
-        return {"titulo": "Novo pedido no WhatsApp", "corpo": corpo.strip(" ·")}
-    if evento.tipo == "humano":
-        return {"titulo": "Cliente quer falar com você", "corpo": "Atendimento humano solicitado"}
-    if evento.tipo == "teto_gemini":
-        return {"titulo": "Bot em modo manual", "corpo": "O limite diário do assistente acabou"}
-    return {"titulo": "Falha no bot do WhatsApp", "corpo": "Um pedido precisa de atenção"}
+    return {"titulo": str(d.get("titulo") or "Aviso"), "corpo": str(d.get("corpo") or "")}
 
 
 class NotificadorComPush:

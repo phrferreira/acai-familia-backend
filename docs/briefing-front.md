@@ -16,8 +16,8 @@ em vez de inventar.
   `muitas_tentativas` com `Retry-After`, `token_invalido`).
 - **Listas:** paginadas com `limit`/`offset` e resposta `{ itens, total, limit, offset }`.
 - **Tempo real:** SSE (`text/event-stream`) com `fetch` + stream (o header Bearer não funciona
-  com `EventSource`). Eventos: `pedido_whatsapp`, `humano`, `falha_gemini`, `falha_envio`,
-  `falha_processamento`, `teto_gemini`. É só um aviso: depois recarregue pela lista.
+  com `EventSource`). Hoje nenhuma funcionalidade publica eventos (o bot do
+  WhatsApp, a única fonte, foi removido). É só um aviso: depois recarregue pela lista.
 
 ## Módulos e telas sugeridas
 
@@ -66,15 +66,13 @@ Categorias e lançamentos de contas a pagar e a receber (`/financeiro/categorias
 `/vendas/por-forma-pagamento`, `/vendas/por-hora`, `/estoque/critico`, `/financeiro/fluxo-caixa`,
 `/financeiro/contas`. Aceitam período (de/ate) e devolvem dados prontos para gráfico.
 
-### 9. Bot do WhatsApp (admin/gerente)
-O cliente pede pelo WhatsApp, o Gemini interpreta, confirma e abre uma comanda com origem `whatsapp`.
-`GET /bot/status` (fila, mensagem mais antiga, worker ativo), `GET /bot/mensagens` (log, com textos
-apagados após a retenção LGPD), conexão por QR code do WhatsApp (`GET/POST/DELETE /bot/conexao`,
-só com provider Evolution; o QR vem como data URI PNG).
-Painel de pedidos novos: lista `GET /comandas?origem=whatsapp&status=aberta` + SSE
-`GET /eventos/pedidos`; tratar o aviso `humano` (cliente pediu atendente) e as falhas.
+### 9. Bot do WhatsApp (removido)
+O bot saiu do sistema: as rotas `/bot/*` e `/webhooks/whatsapp*` não existem mais. Remova do front a
+tela do bot, a conexão por QR do WhatsApp e o tratamento dos avisos `pedido_whatsapp`, `humano` e
+`falha_*`. Comandas antigas com `origem = whatsapp` continuam na listagem. O SSE
+`GET /eventos/pedidos` segue de pé, mas hoje nada publica nele.
 
-### 10. Celular pareado por QR (novo)
+### 10. Celular pareado por QR
 **No PC (aba "Celulares"):** `POST /dispositivos/pareamento` devolve `{codigo, expira_em}` (uso único,
 2 min). Desenhe o QR com `<origem do front>/parear?c=<codigo>`, com contagem regressiva e botão
 "gerar novo". Liste os celulares (`GET /dispositivos`: nome, pareado em, último uso, push ativo) e
@@ -84,7 +82,7 @@ revogue (`DELETE /dispositivos/{id}`).
 `POST /dispositivos/pareamento/confirmar` `{codigo, nome?}`, que devolve `token`. Guarde o token (ele
 só aparece uma vez) e use `Authorization: Bearer <token>` em:
 `GET /dispositivos/eu` (validar; 401 = revogado, volte para "ler novo QR"),
-`GET /dispositivos/eu/comandas-abertas` (lista de pedidos abertos, só leitura),
+`GET /dispositivos/eu/comandas-abertas` (comandas abertas, só leitura; `?origem=` filtra),
 `GET /dispositivos/eu/eventos` (SSE em tempo real).
 **Push com a tela bloqueada:** `GET /dispositivos/eu/push/chave` (`chave_publica` nula = sem push,
 use só SSE), registre o service worker, `pushManager.subscribe` e envie o resultado em

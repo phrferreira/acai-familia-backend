@@ -52,7 +52,7 @@ class Comanda(ComId):
     observacao: str | None = None
     status: StatusComanda = StatusComanda.ABERTA
     itens: list[ItemComanda] = field(default_factory=list)
-    aberta_por_id: int | None = None  # None: aberta por um bot (Fase 5), que não é usuário
+    aberta_por_id: int | None = None  # None: comanda antiga aberta pelo bot de WhatsApp (removido)
     fechada_por_id: int | None = None
     fechada_em: datetime | None = None
     total_fechado: Decimal | None = None  # snapshot gravado no fechamento

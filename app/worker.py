@@ -1,5 +1,5 @@
-"""Worker do bot: `python -m app.worker`. Consome a fila (`whatsapp_mensagens`), recupera as
-travadas e roda a manutenção periódica. Desliga limpo no SIGTERM/SIGINT."""
+"""Worker de manutenção: `python -m app.worker`. Roda a limpeza periódica (refresh tokens e
+dispositivos vencidos). Desliga limpo no SIGTERM/SIGINT."""
 
 import asyncio
 import contextlib
@@ -9,17 +9,10 @@ import signal
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
-from app.application.bot.ports import LockManutencao, MonitorWorker
-from app.application.bot.use_cases.worker import (
-    ManutencaoPeriodica,
-    RecuperarTravadas,
-    ReivindicarEProcessar,
-)
+from app.application.manutencao import LockManutencao, ManutencaoPeriodica
 from app.config import Settings
 
 log = logging.getLogger("app.worker")
-
-_PULSO_S = 10  # intervalo entre heartbeats (o TTL do Redis é 30 s)
 
 
 def _agora() -> datetime:
@@ -29,31 +22,23 @@ def _agora() -> datetime:
 class Worker:
     def __init__(
         self,
-        passo: ReivindicarEProcessar,
-        recuperar: RecuperarTravadas,
         manutencao: ManutencaoPeriodica,
-        monitor: MonitorWorker,
         lock: LockManutencao,
         *,
         poll_s: float = 1.0,
-        recuperar_a_cada_s: int = 30,
         manutencao_a_cada_s: int = 3600,
         agora: Callable[[], datetime] = _agora,
     ) -> None:
-        self._passo = passo
-        self._recuperar = recuperar
         self._manutencao = manutencao
-        self._monitor = monitor
         self._lock = lock
         self._poll_s = poll_s
-        self._recuperar_s = recuperar_a_cada_s
         self._manutencao_s = manutencao_a_cada_s
         self._agora = agora
         self._ultimo: dict[str, datetime] = {}
         self.parada = asyncio.Event()
 
     def parar(self) -> None:
-        """Para de reivindicar; a mensagem em curso termina antes de o loop sair."""
+        """Pede para o loop sair; o passo em curso termina antes."""
         self.parada.set()
 
     def _devido(self, nome: str, intervalo_s: int) -> bool:
@@ -65,17 +50,13 @@ class Worker:
         return True
 
     async def ciclo(self) -> bool:
-        """Um passo do loop (heartbeat, recuperação, manutenção, uma mensagem). True se houve
-        mensagem processada."""
-        if self._devido("pulso", _PULSO_S):
-            await self._monitor.pulsar()
-        if self._devido("recuperar", self._recuperar_s):
-            await self._seguro("recuperar", self._recuperar.executar)
+        """Um passo do loop. True se a manutenção rodou."""
         if self._devido("manutencao", self._manutencao_s) and await self._lock.adquirir(
             self._manutencao_s
         ):
             await self._seguro("manutencao", self._manutencao.executar)
-        return bool(await self._seguro("passo", self._passo.executar))
+            return True
+        return False
 
     @staticmethod
     async def _seguro(nome: str, fn: Callable[[], object]) -> object:
@@ -92,10 +73,9 @@ class Worker:
     async def rodar(self) -> None:
         log.info("worker iniciado")
         while not self.parada.is_set():
-            trabalhou = await self.ciclo()
-            if not trabalhou:
-                with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(self.parada.wait(), timeout=self._poll_s)
+            await self.ciclo()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self.parada.wait(), timeout=self._poll_s)
         log.info("worker encerrado")
 
 
@@ -126,10 +106,9 @@ async def main() -> None:
     espera_parada.cancel()
     if not tarefa.done():
         try:
-            await asyncio.wait_for(tarefa, timeout=settings.bot_worker_shutdown_s)
+            await asyncio.wait_for(tarefa, timeout=settings.worker_shutdown_s)
         except TimeoutError:
-            # A mensagem fica `processando` e a recuperação a devolve à fila.
-            log.error("worker: encerramento forçado depois de %ss", settings.bot_worker_shutdown_s)
+            log.error("worker: encerramento forçado depois de %ss", settings.worker_shutdown_s)
 
 
 if __name__ == "__main__":

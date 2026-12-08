@@ -14,7 +14,6 @@ from app.interfaces.http.errors import register_error_handlers
 from app.interfaces.http.middleware import register_middleware
 from app.interfaces.http.routers import (
     auth,
-    bot,
     caixa,
     cardapio,
     comandas,
@@ -25,7 +24,6 @@ from app.interfaces.http.routers import (
     financeiro,
     health,
     usuarios,
-    whatsapp_webhook,
 )
 
 
@@ -43,7 +41,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         if worker is not None and tarefa is not None:
             worker.parar()
             with contextlib.suppress(TimeoutError, asyncio.CancelledError):
-                await asyncio.wait_for(tarefa, timeout=get_settings().bot_worker_shutdown_s)
+                await asyncio.wait_for(tarefa, timeout=get_settings().worker_shutdown_s)
         if isinstance(broadcaster, RedisBroadcaster):
             await broadcaster.parar()
         redis = get_redis()
@@ -74,10 +72,8 @@ def create_app() -> FastAPI:
         caixa.router,
         financeiro.router,
         dashboard.router,
-        bot.router,
         eventos.router,
         dispositivos.router,
-        whatsapp_webhook.router,
     ):
         app.include_router(router)
     return app

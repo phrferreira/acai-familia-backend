@@ -27,11 +27,10 @@ async def ready(session: SessionDep) -> JSONResponse:
 @router.get("/metrics", include_in_schema=False)
 async def metrics(
     settings: SettingsDep,
-    session: SessionDep,
     authorization: Annotated[str | None, Header()] = None,
 ) -> Response:
     if not settings.metrics_ativo:
         return Response(status_code=404)
     if not metricas_autorizadas(settings, authorization):
         return Response(status_code=401, headers={"WWW-Authenticate": "Bearer"})
-    return Response(await renderizar_metricas(session), media_type="text/plain; version=0.0.4")
+    return Response(await renderizar_metricas(), media_type="text/plain; version=0.0.4")

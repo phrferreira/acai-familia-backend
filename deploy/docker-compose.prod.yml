@@ -49,7 +49,7 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    # appendonly: o teto diário do Gemini não zera num restart do container.
+    # appendonly: contadores de rate limit não zeram num restart do container.
     command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?}"]
     environment:
       REDISCLI_AUTH: ${REDIS_PASSWORD:?}
@@ -97,17 +97,10 @@ services:
   worker:
     <<: *app
     command: ["python", "-m", "app.worker"]
-    stop_grace_period: 40s  # BOT_WORKER_SHUTDOWN_S (30) + folga: termina a mensagem em curso
+    stop_grace_period: 40s  # WORKER_SHUTDOWN_S (30) + folga: termina o passo em curso
     depends_on:
       db: {condition: service_healthy}
       redis: {condition: service_healthy}
-    healthcheck:
-      # Sem porta: confere o heartbeat que o próprio worker grava no Redis (TTL 30 s).
-      test: ["CMD", "python", "-c", "import os,sys,redis; r=redis.Redis.from_url(os.environ['REDIS_URL']); sys.exit(0 if r.exists('acai:production:worker:heartbeat') else 1)"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 30s
     deploy:
       resources:
         limits: {cpus: "1.0", memory: 512m}
@@ -155,7 +148,7 @@ networks:
   # `internal`: sem rota para a internet. Só aqui vivem banco e Redis.
   dados:
     internal: true
-  externa: {}  # saída para Meta, Gemini e Let's Encrypt
+  externa: {}  # saída para a internet (Let's Encrypt, Web Push)
   web: {}  # caddy <-> api
 
 volumes:

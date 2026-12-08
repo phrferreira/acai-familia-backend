@@ -85,11 +85,11 @@ async def dispositivo_atual(dispositivo: DispositivoAtualDep) -> DispositivoOut:
 async def comandas_abertas(
     atual: DispositivoAtualDep,
     caso: ListarComandasDep,
-    origem: OrigemComanda | None = OrigemComanda.WHATSAPP,
+    origem: OrigemComanda | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> PaginaComandasOut:
-    """Comandas abertas, as mais antigas primeiro. Só leitura; padrão: pedidos do WhatsApp."""
+    """Comandas abertas, as mais antigas primeiro. Só leitura; `origem` filtra (sem ela, todas)."""
     filtros = FiltrosComanda(status=StatusComanda.ABERTA, origem=origem)
     itens, total = await caso.executar(atual.dono, filtros, limit, offset)
     return PaginaComandasOut(

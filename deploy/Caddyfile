@@ -47,8 +47,8 @@
 
 	log {
 		output stdout
-		# Sem URI nem credenciais no log de acesso (o GET do webhook traz hub.verify_token na
-		# query). Rota e status ficam no log JSON da própria API, com request_id.
+		# Sem URI nem credenciais no log de acesso (a query pode trazer tokens). Rota e status
+		# ficam no log JSON da própria API, com request_id.
 		format filter {
 			wrap json
 			fields {

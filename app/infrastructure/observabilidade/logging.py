@@ -12,8 +12,7 @@ import traceback
 from datetime import UTC, datetime
 from typing import Any
 
-from app.application.shared.contexto import mensagem_id_var, request_id_var, usuario_id_var
-from app.domain.bot.regras import mascarar_wa_id
+from app.application.shared.contexto import request_id_var, usuario_id_var
 
 REDIGIDO = "[REDACTED]"
 _NOME_HANDLER = "acai-json"
@@ -37,6 +36,14 @@ _EMAIL = re.compile(r"\b([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9-]+(?:\.[
 _NUMERO = re.compile(r"(?<![\w.])\+?\d{10,15}(?![\w.])")
 
 
+def mascarar_numero(numero: str) -> str:
+    """`5511987651234` -> `+55 •• •••••-1234`. Nunca devolve o número completo."""
+    digitos = "".join(c for c in numero if c.isdigit())
+    if len(digitos) < 6:
+        return "••••"
+    return f"+{digitos[:2]} •• •••••-{digitos[-4:]}"
+
+
 def request_id_valido(valor: str | None) -> str | None:
     """Aceita o `X-Request-ID` do cliente só se casar com o padrão (sem quebra de linha)."""
     if valor is not None and _REQUEST_ID_VALIDO.fullmatch(valor):
@@ -54,12 +61,12 @@ def redigir_texto(texto: str) -> str:
     texto = _JWT.sub(REDIGIDO, texto)
     texto = _PAR_SENSIVEL.sub(lambda m: m.group(1) + REDIGIDO, texto)
     texto = _EMAIL.sub(lambda m: f"{m.group(1)}***@{m.group(2)}", texto)
-    return _NUMERO.sub(lambda m: mascarar_wa_id(m.group(0).lstrip("+")), texto)
+    return _NUMERO.sub(lambda m: mascarar_numero(m.group(0).lstrip("+")), texto)
 
 
 def redigir_valor(chave: str, valor: Any) -> Any:
-    if chave.lower() in ("wa_id", "numero", "telefone"):
-        return mascarar_wa_id(str(valor))
+    if chave.lower() in ("numero", "telefone"):
+        return mascarar_numero(str(valor))
     if chave.lower() in ("email", "e_mail"):
         return mascarar_email(str(valor))
     if _CHAVE_SENSIVEL.search(chave):
@@ -111,7 +118,6 @@ def _contexto() -> dict[str, Any]:
     for nome, var in (
         ("request_id", request_id_var),
         ("usuario_id", usuario_id_var),
-        ("mensagem_id", mensagem_id_var),
     ):
         valor = var.get()
         if valor is not None:
@@ -159,4 +165,4 @@ def configurar_logging(nivel: str = "INFO", formato: str = "json") -> None:
         lg.handlers[:] = []
         lg.propagate = True
     logging.getLogger("uvicorn.access").disabled = True
-    logging.getLogger("httpx").setLevel(logging.WARNING)  # a URL do Gemini/Meta tem ids
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # a URL de serviços externos pode ter ids

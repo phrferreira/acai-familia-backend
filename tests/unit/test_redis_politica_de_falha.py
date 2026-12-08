@@ -6,12 +6,11 @@ from collections.abc import AsyncIterator
 import pytest
 from redis.asyncio import Redis
 
-from app.application.bot.ports import EventoAtendente
+from app.application.shared.avisos import EventoAtendente
 from app.config import Settings
 from app.domain.exceptions import MuitasTentativas
 from app.infrastructure.redis.cliente import criar_cliente
 from app.infrastructure.redis.eventos import RedisBroadcaster
-from app.infrastructure.redis.limites_bot import RedisContadorGemini, RedisLimitadorMensagens
 from app.infrastructure.redis.throttle import RedisLoginThrottle
 
 PREFIXO = "acai:teste:"
@@ -39,19 +38,6 @@ async def test_throttle_degrada_para_memoria_local_e_loga_erro(
         await t.verificar("ip:a@a.com")
     assert any(r.levelno == logging.ERROR for r in caplog.records)
     assert "127.0.0.1" not in caplog.text and "a@a.com" not in caplog.text
-
-
-async def test_limitador_do_bot_degrada_para_memoria_local(morto: Redis) -> None:
-    lim = RedisLimitadorMensagens(morto, PREFIXO, 2, 600)
-    assert [await lim.registrar("5511") for _ in range(4)] == ["ok", "ok", "aviso", "silencio"]
-
-
-async def test_teto_do_gemini_e_fail_closed(morto: Redis) -> None:
-    c = RedisContadorGemini(morto, PREFIXO, 50)
-    assert await c.consumir() is False  # sem Redis, o teto é considerado estourado
-    assert await c.usados_hoje() == 50
-    assert await c.marcar_aviso_teto() is True  # o aviso cai para a memória local, uma vez só
-    assert await c.marcar_aviso_teto() is False
 
 
 async def test_sse_sem_redis_entrega_so_na_replica_local(morto: Redis) -> None:

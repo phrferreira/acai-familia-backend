@@ -5,7 +5,6 @@ Todo novo módulo com tabelas deve ser importado aqui.
 
 from app.infrastructure.persistence.auditoria import models as _auditoria
 from app.infrastructure.persistence.base import Base
-from app.infrastructure.persistence.bot import models as _bot
 from app.infrastructure.persistence.caixa import models as _caixa
 from app.infrastructure.persistence.cardapio import models as _cardapio
 from app.infrastructure.persistence.comandas import models as _comandas
@@ -18,7 +17,6 @@ from app.infrastructure.persistence.usuarios import models as _usuarios
 __all__ = ["Base"]
 _MODELOS = (
     _auditoria,
-    _bot,
     _caixa,
     _cardapio,
     _comandas,

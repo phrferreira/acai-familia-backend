@@ -10,39 +10,15 @@ from functools import lru_cache
 from typing import TYPE_CHECKING, Annotated, TypeVar
 
 from fastapi import Depends
-from pydantic import SecretStr
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.application.bot.dto import ConfigBot
-from app.application.bot.ports import (
-    ConexaoWhatsapp,
-    ContadorGemini,
-    Interpretador,
-    LimitadorMensagens,
-    Mensageiro,
-    MonitorWorker,
-    Notificador,
-    SegurancaWebhook,
-)
-from app.application.bot.use_cases.conexao import (
-    DesconectarConexao,
-    IniciarConexao,
-    ObterConexao,
-)
-from app.application.bot.use_cases.consulta import ListarMensagens, ObterStatusBot
-from app.application.bot.use_cases.processar_mensagem import ProcessarMensagem
-from app.application.bot.use_cases.receber_mensagem import ReceberMensagens
-from app.application.bot.use_cases.worker import (
-    ManutencaoPeriodica,
-    RecuperarTravadas,
-    ReivindicarEProcessar,
-    UowFactory,
-)
 from app.application.dashboard.ports import DashboardQueries
 from app.application.dispositivos.notificar_push import EnviadorPush, NotificadorComPush
+from app.application.manutencao import ManutencaoPeriodica
 from app.application.seguranca.ports import LoginThrottle, PasswordHasher, TokenService
-from app.application.unit_of_work import UnitOfWork
+from app.application.shared.avisos import Notificador
+from app.application.unit_of_work import UnitOfWork, UowFactory
 from app.application.usuarios.use_cases.alterar_propria_senha import AlterarPropriaSenha
 from app.application.usuarios.use_cases.alterar_status_usuario import AlterarStatusUsuario
 from app.application.usuarios.use_cases.atualizar_usuario import AtualizarUsuario
@@ -55,30 +31,18 @@ from app.application.usuarios.use_cases.redefinir_senha import RedefinirSenha
 from app.application.usuarios.use_cases.renovar_token import RenovarToken
 from app.config import Settings, get_settings
 from app.domain.financeiro.regras import data_local
-from app.infrastructure.bot_limites import ContadorGeminiDiario, LimitadorJanelaDeslizante
-from app.infrastructure.gemini.cliente import GeminiInterpretador
 from app.infrastructure.notificacoes import Broadcaster, fluxo_sse
 from app.infrastructure.persistence.dashboard_queries import SqlAlchemyDashboardQueries
 from app.infrastructure.persistence.session import get_session, get_session_factory
 from app.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
 from app.infrastructure.redis.cliente import criar_cliente
 from app.infrastructure.redis.eventos import RedisBroadcaster
-from app.infrastructure.redis.limites_bot import RedisContadorGemini, RedisLimitadorMensagens
 from app.infrastructure.redis.throttle import RedisLoginThrottle
-from app.infrastructure.redis.worker import (
-    RedisLockManutencao,
-    RedisMonitorWorker,
-    SemLockManutencao,
-    SemMonitorWorker,
-)
+from app.infrastructure.redis.worker import RedisLockManutencao, SemLockManutencao
 from app.infrastructure.security.hashing import Argon2Hasher
 from app.infrastructure.security.jwt_service import JwtService
 from app.infrastructure.security.rate_limit import InMemoryLoginThrottle
 from app.infrastructure.webpush import WebPushVapid
-from app.infrastructure.whatsapp.assinatura import SegurancaWebhookEvolution, SegurancaWebhookMeta
-from app.infrastructure.whatsapp.cloud_api import CloudApiMensageiro
-from app.infrastructure.whatsapp.evolution import EvolutionGateway, extrair_mensagens_evolution
-from app.infrastructure.whatsapp.payload import extrair_mensagens
 
 if TYPE_CHECKING:
     from app.worker import Worker
@@ -128,26 +92,6 @@ def get_refresh_throttle_singleton() -> InMemoryLoginThrottle | RedisLoginThrott
 def get_broadcaster() -> Broadcaster:
     redis = get_redis()
     return Broadcaster() if redis is None else RedisBroadcaster(redis, _prefixo())
-
-
-@lru_cache
-def get_limitador_bot() -> LimitadorJanelaDeslizante | RedisLimitadorMensagens:
-    s = get_settings()
-    redis = get_redis()
-    if redis is None:
-        return LimitadorJanelaDeslizante(s.bot_rate_limit_msgs, s.bot_rate_limit_janela_s)
-    return RedisLimitadorMensagens(
-        redis, _prefixo(), s.bot_rate_limit_msgs, s.bot_rate_limit_janela_s
-    )
-
-
-@lru_cache
-def get_contador_gemini() -> ContadorGeminiDiario | RedisContadorGemini:
-    s = get_settings()
-    redis = get_redis()
-    if redis is None:
-        return ContadorGeminiDiario(s.bot_gemini_max_dia)
-    return RedisContadorGemini(redis, _prefixo(), s.bot_gemini_max_dia)
 
 
 # --- construtores puros (usáveis fora do FastAPI: scripts, workers, testes) -----------------
@@ -210,52 +154,6 @@ def get_dashboard_queries(session: SessionDep, settings: SettingsDep) -> Dashboa
     return build_dashboard_queries(session, settings.timezone)
 
 
-def _segredo(valor: SecretStr | None) -> str:
-    return valor.get_secret_value() if valor else ""
-
-
-def get_seguranca_webhook(settings: SettingsDep) -> SegurancaWebhook:
-    return SegurancaWebhookMeta(
-        _segredo(settings.whatsapp_app_secret), _segredo(settings.whatsapp_verify_token)
-    )
-
-
-def _gateway_evolution(settings: Settings) -> EvolutionGateway:
-    return EvolutionGateway(
-        settings.evolution_api_url or "",
-        _segredo(settings.evolution_api_key),
-        settings.evolution_instance,
-        settings.evolution_webhook_url or "",
-        _segredo(settings.evolution_webhook_secret),
-        settings.gemini_timeout_s,
-    )
-
-
-def get_seguranca_evolution(settings: SettingsDep) -> SegurancaWebhook:
-    return SegurancaWebhookEvolution(_segredo(settings.evolution_webhook_secret))
-
-
-def get_conexao(settings: SettingsDep) -> ConexaoWhatsapp | None:
-    """Conexão por QR code: só existe com `WHATSAPP_PROVIDER=evolution`."""
-    return _gateway_evolution(settings) if settings.whatsapp_provider == "evolution" else None
-
-
-def get_mensageiro(settings: SettingsDep) -> Mensageiro:
-    if settings.whatsapp_provider == "evolution":
-        return _gateway_evolution(settings)
-    return CloudApiMensageiro(
-        _segredo(settings.whatsapp_access_token),
-        settings.whatsapp_phone_number_id or "",
-        settings.whatsapp_graph_version,
-    )
-
-
-def get_interpretador(settings: SettingsDep) -> Interpretador:
-    return GeminiInterpretador(
-        _segredo(settings.gemini_api_key), settings.gemini_model, settings.gemini_timeout_s
-    )
-
-
 FluxoEventos = Callable[[], AsyncIterator[str]]
 
 
@@ -276,31 +174,6 @@ def get_notificador() -> Notificador:
     """SSE para o painel aberto + Web Push para os celulares pareados (se configurado)."""
     return NotificadorComPush(
         get_broadcaster(), build_uow_factory(get_session_factory()), get_enviador_push()
-    )
-
-
-def get_limitador() -> LimitadorMensagens:
-    return get_limitador_bot()
-
-
-def get_contador() -> ContadorGemini:
-    return get_contador_gemini()
-
-
-def get_bot_session_factory() -> async_sessionmaker[AsyncSession]:
-    """Fábrica de sessões do processamento em segundo plano (fora do ciclo da requisição)."""
-    return get_session_factory()
-
-
-def config_bot(settings: Settings, *, repetir_falhas: bool = False) -> ConfigBot:
-    return ConfigBot(
-        ativo=settings.bot_ativo,
-        rascunho_ttl_min=settings.bot_rascunho_ttl_min,
-        handoff_ttl_min=settings.bot_handoff_ttl_min,
-        max_itens=settings.bot_max_itens,
-        max_comandas_abertas=settings.bot_max_comandas_abertas,
-        repetir_falhas=repetir_falhas,
-        max_tentativas=settings.bot_worker_max_tentativas,
     )
 
 
@@ -331,28 +204,6 @@ def consulta_de_uso(
     return provider
 
 
-def build_processar_mensagem(
-    uow: UnitOfWork,
-    settings: Settings,
-    mensageiro: Mensageiro,
-    interpretador: Interpretador,
-    notificador: Notificador,
-    limitador: LimitadorMensagens,
-    contador: ContadorGemini,
-    *,
-    repetir_falhas: bool = False,
-) -> ProcessarMensagem:
-    return ProcessarMensagem(
-        uow,
-        mensageiro,
-        interpretador,
-        notificador,
-        limitador,
-        contador,
-        config_bot(settings, repetir_falhas=repetir_falhas),
-    )
-
-
 def build_uow_factory(factory: async_sessionmaker[AsyncSession]) -> UowFactory:
     """Uma sessão (e UoW) nova por uso, fechada ao sair: o worker nunca reaproveita sessão."""
 
@@ -364,97 +215,16 @@ def build_uow_factory(factory: async_sessionmaker[AsyncSession]) -> UowFactory:
     return abrir
 
 
-def get_monitor_worker() -> MonitorWorker:
-    redis = get_redis()
-    return SemMonitorWorker() if redis is None else RedisMonitorWorker(redis, _prefixo())
-
-
 def build_worker(settings: Settings) -> "Worker":
     from app.worker import Worker
 
-    abrir = build_uow_factory(get_session_factory())
-    mensageiro = get_mensageiro(settings)
-    interpretador = get_interpretador(settings)
-    notificador = get_notificador()
-    limitador = get_limitador()
-    contador = get_contador()
     redis = get_redis()
     return Worker(
-        ReivindicarEProcessar(
-            abrir,
-            lambda uow: build_processar_mensagem(
-                uow,
-                settings,
-                mensageiro,
-                interpretador,
-                notificador,
-                limitador,
-                contador,
-                repetir_falhas=True,
-            ),
-        ),
-        RecuperarTravadas(
-            abrir,
-            notificador,
-            settings.bot_worker_timeout_s,
-            settings.bot_worker_max_tentativas,
-        ),
-        ManutencaoPeriodica(abrir, settings.bot_retencao_dias),
-        get_monitor_worker(),
+        ManutencaoPeriodica(build_uow_factory(get_session_factory())),
         SemLockManutencao() if redis is None else RedisLockManutencao(redis, _prefixo()),
-        poll_s=settings.bot_worker_poll_s,
-        recuperar_a_cada_s=max(settings.bot_worker_timeout_s // 4, 5),
+        poll_s=settings.worker_poll_s,
         manutencao_a_cada_s=settings.manutencao_intervalo_min * 60,
     )
-
-
-def _numeros_permitidos(settings: Settings) -> frozenset[str]:
-    return frozenset("".join(c for c in n if c.isdigit()) for n in settings.bot_numeros_permitidos)
-
-
-def get_receber_mensagens(uow: UowDep, settings: SettingsDep) -> ReceberMensagens:
-    return ReceberMensagens(
-        uow, extrair_mensagens, settings.bot_ativo, permitidos=_numeros_permitidos(settings)
-    )
-
-
-def get_receber_mensagens_evolution(uow: UowDep, settings: SettingsDep) -> ReceberMensagens:
-    # O webhook do Evolution só vale quando ele é o provedor configurado.
-    ativo = settings.bot_ativo and settings.whatsapp_provider == "evolution"
-    return ReceberMensagens(
-        uow, extrair_mensagens_evolution, ativo, permitidos=_numeros_permitidos(settings)
-    )
-
-
-def get_obter_conexao(
-    conexao: Annotated[ConexaoWhatsapp | None, Depends(get_conexao)],
-) -> ObterConexao:
-    return ObterConexao(conexao)
-
-
-def get_iniciar_conexao(
-    uow: UowDep, conexao: Annotated[ConexaoWhatsapp | None, Depends(get_conexao)]
-) -> IniciarConexao:
-    return IniciarConexao(uow, conexao)
-
-
-def get_desconectar_conexao(
-    uow: UowDep, conexao: Annotated[ConexaoWhatsapp | None, Depends(get_conexao)]
-) -> DesconectarConexao:
-    return DesconectarConexao(uow, conexao)
-
-
-def get_listar_mensagens(uow: UowDep) -> ListarMensagens:
-    return ListarMensagens(uow)
-
-
-def get_status_bot(
-    uow: UowDep,
-    settings: SettingsDep,
-    contador: Annotated[ContadorGemini, Depends(get_contador)],
-    monitor: Annotated[MonitorWorker, Depends(get_monitor_worker)],
-) -> ObterStatusBot:
-    return ObterStatusBot(uow, contador, settings.bot_ativo, monitor)
 
 
 def get_autenticar_usuario(

@@ -1,7 +1,6 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.persistence.auditoria.repository import SqlAlchemyAuditoria
-from app.infrastructure.persistence.bot.repository import SqlAlchemyBotRepository
 from app.infrastructure.persistence.caixa.repository import SqlAlchemyCaixaRepository
 from app.infrastructure.persistence.cardapio.repository import SqlAlchemyCardapioRepository
 from app.infrastructure.persistence.comandas.repository import SqlAlchemyComandaRepository
@@ -29,7 +28,6 @@ class SqlAlchemyUnitOfWork:
         self.ficha_tecnica = SqlAlchemyFichaTecnicaRepository(session)
         self.caixa = SqlAlchemyCaixaRepository(session)
         self.financeiro = SqlAlchemyFinanceiroRepository(session)
-        self.bot = SqlAlchemyBotRepository(session)
         self.refresh_tokens = SqlAlchemyRefreshTokenRepository(session)
         self.dispositivos = SqlAlchemyDispositivoRepository(session)
         self.auditoria = SqlAlchemyAuditoria(session)

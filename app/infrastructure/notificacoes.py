@@ -1,6 +1,6 @@
 """Broadcaster em memória (uma réplica) dos avisos ao atendente, entregues por SSE.
 
-É só um aviso: a fonte da verdade é o banco (`GET /comandas?origem=whatsapp&status=aberta`).
+É só um aviso: a fonte da verdade é o banco.
 Com várias réplicas, trocar por Redis pub/sub (Fase 6).
 """
 
@@ -8,7 +8,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 
-from app.application.bot.ports import EventoAtendente
+from app.application.shared.avisos import EventoAtendente
 
 _FILA_MAX = 100  # cliente lento perde avisos antigos em vez de travar o servidor
 

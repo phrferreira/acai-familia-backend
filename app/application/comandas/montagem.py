@@ -1,5 +1,5 @@
-"""Montagem de um item de comanda a partir do cardápio, compartilhada entre o balcão
-(`AdicionarItem`) e o bot do WhatsApp: os dois nunca divergem em validação nem em preço."""
+"""Montagem de um item de comanda a partir do cardápio, usada pelo balcão
+(`AdicionarItem`): validação e preço congelados num único lugar."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass

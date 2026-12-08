@@ -5,7 +5,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from app.application.shared.contexto import mensagem_id_var, request_id_var
+from app.application.shared.contexto import request_id_var
 from app.infrastructure.observabilidade.logging import (
     REDIGIDO,
     FiltroRedacao,
@@ -39,14 +39,12 @@ def emitir() -> Iterator[object]:
 
 def test_linha_e_json_valido_com_utc_e_contexto(emitir) -> None:  # type: ignore[no-untyped-def]
     t1 = request_id_var.set("abc-12345678")
-    t2 = mensagem_id_var.set(7)
     try:
         linha = emitir("ola %s", "mundo", metodo="GET", rota="/comandas/{id}", status=200)
     finally:
         request_id_var.reset(t1)
-        mensagem_id_var.reset(t2)
     assert linha["msg"] == "ola mundo" and linha["nivel"] == "INFO"
-    assert linha["request_id"] == "abc-12345678" and linha["mensagem_id"] == 7
+    assert linha["request_id"] == "abc-12345678"
     assert linha["rota"] == "/comandas/{id}" and linha["status"] == 200
     assert str(linha["ts"]).endswith("+00:00")
 
@@ -76,7 +74,7 @@ def test_request_id_so_aceita_o_padrao(bruto: str | None, esperado: str | None) 
     [
         "Authorization: Bearer abc.def.ghi",
         "refresh_token=segredo-do-token",
-        "GET /webhooks/whatsapp?hub.verify_token=meu-token-secreto&hub.mode=subscribe",
+        "GET /health?hub.verify_token=meu-token-secreto&hub.mode=subscribe",
         '{"senha": "minha-senha-123"}',
         "api_key=AIzaSyAAAA",
         "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.assinatura-aqui",
@@ -93,7 +91,7 @@ def test_redige_campos_extras_email_e_numero(emitir) -> None:  # type: ignore[no
     linha = emitir(
         "login de maria@acai.com falhou para 5511987651234",
         email="maria@acai.com",
-        wa_id="5511987651234",
+        telefone="5511987651234",
         refresh_token="abc",
         senha="x",
         texto="quero um açaí secreto",
@@ -106,7 +104,7 @@ def test_redige_campos_extras_email_e_numero(emitir) -> None:  # type: ignore[no
     assert linha["email"] == "m***@acai.com"
     assert linha["refresh_token"] == REDIGIDO and linha["senha"] == REDIGIDO
     assert linha["detalhe"] == {"api_key": REDIGIDO, "ok": 1}
-    assert "1234" in str(linha["wa_id"])  # mascarado, não apagado
+    assert "1234" in str(linha["telefone"])  # mascarado, não apagado
 
 
 def test_traceback_vai_para_o_log_redigido(emitir) -> None:  # type: ignore[no-untyped-def]

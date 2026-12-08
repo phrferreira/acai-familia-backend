@@ -11,7 +11,7 @@ app/
 ├── bootstrap/           # composition root: liga portas às implementações
 ├── domain/<modulo>/     # entidades e regras puras (sem frameworks)
 ├── application/         # casos de uso + portas (Protocol); unit_of_work.py = transação
-├── infrastructure/      # persistence/<modulo>/{models,repository}, security, whatsapp, gemini
+├── infrastructure/      # persistence/<modulo>/{models,repository}, security, exportacao, redis
 └── interfaces/http/     # routers, schemas, deps, errors, middleware
 ```
 
@@ -23,7 +23,7 @@ Novo módulo com tabelas: registrar o modelo em `infrastructure/persistence/regi
 
 ```bash
 cp .env.example .env          # edite SECRET_KEY
-docker compose up --build     # Postgres + Redis + migrate (1x) + API + worker do bot
+docker compose up --build     # Postgres + Redis + migrate (1x) + API + worker de manutenção
 docker compose exec api python -m scripts.create_admin
 ```
 
@@ -35,10 +35,10 @@ uv run task db        # só o PostgreSQL
 uv run task migrate   # aplica migrations
 uv run task admin     # primeiro administrador
 uv run task run       # API em http://localhost:8000/docs
-uv run python -m app.worker   # worker do bot (ou WORKER_EMBUTIDO=true para rodar dentro da API)
+uv run python -m app.worker   # worker de manutenção (ou WORKER_EMBUTIDO=true para rodar dentro da API)
 ```
 
-Sem `REDIS_URL` (só em desenvolvimento/teste) o rate limit, o teto do Gemini e o SSE usam memória
+Sem `REDIS_URL` (só em desenvolvimento/teste) o rate limit e o SSE usam memória
 do próprio processo. Em produção o Redis é obrigatório (veja *Produção* abaixo).
 
 Outras tarefas: `uv run task --list` (`test`, `lint`, `fmt`, `types`, `sec`, `check`, `migration "msg"`).
@@ -69,7 +69,7 @@ migrations) e então os testes.
 
 ### Testes com Redis
 
-Os testes `@pytest.mark.redis` (Lua atômico, `INCR` do teto do Gemini, Pub/Sub, queda do Redis)
+Os testes `@pytest.mark.redis` (Lua atômico, Pub/Sub, queda do Redis)
 exigem um Redis real em `TEST_REDIS_URL` (ex.: `redis://localhost:6379/0`; `docker compose up -d redis`)
 e são *skipped* sem ela. O CI sobe um Redis 7. A política de falha (Redis fora do ar) é testada
 sem Redis, apontando para uma porta fechada (`tests/unit/test_redis_politica_de_falha.py`).
@@ -92,8 +92,8 @@ completa sobre o PostgreSQL. Cada fase nova deve trazer ao menos um fluxo e2e no
 ## Já incluído
 - Login com JWT (access 15 min + refresh), senha em argon2, resposta uniforme contra enumeração
 - Papéis (admin, gerente, atendente, caixa) via `require_roles`
-- Rate limit de login, do bot e teto diário do Gemini em Redis (compartilhados entre réplicas e
-  sobrevivem a reinício; com Redis fora do ar degradam conforme a tabela de *Produção*)
+- Rate limit de login em Redis (compartilhado entre réplicas e
+  sobrevive a reinício; com Redis fora do ar degradam conforme a tabela de *Produção*)
 - Auditoria (`audit_log`), headers de segurança, CORS por lista, limite de body, docs off em produção
 - Unit of Work, Alembic, Docker não-root, CI
 - API assíncrona de ponta a ponta: FastAPI + SQLAlchemy `AsyncSession` + `asyncpg` (PostgreSQL). Portas, repositórios,
@@ -328,7 +328,7 @@ da comanda, `produto_inativo`, `tamanho_inativo`, `adicional_inativo`, `produto_
 `periodo_invalido` (com `motivo`). Toda escrita é auditada
 (`criar`, `atualizar`, `ativar`/`desativar`, `definir_preco`, `movimentar`, `definir_ficha`, `abrir`,
 `adicionar_item`, `atualizar_item`, `remover_item`, `fechar`, `cancelar`, `sangria`, `suprimento`,
-`baixar`, `abrir_via_whatsapp` com ator nulo). Webhook do WhatsApp: 403 `assinatura_invalida`,
+`baixar`; `abrir_via_whatsapp` com ator nulo só existe em registros antigos). Corpo grande demais:
 413 `corpo_grande_demais`.
 
 ### Sessões: refresh token com rotação (Fase 6)
@@ -354,136 +354,24 @@ do banco a cada requisição.
 **Nota de release:** os refresh emitidos antes da Fase 6 não existem na tabela e deixam de valer;
 **todos os usuários relogam uma vez**.
 
-## Bot do WhatsApp + Gemini (Fase 5)
+## Worker de manutenção
 
-O cliente manda o pedido pelo WhatsApp; o **Gemini só interpreta o texto** e devolve um JSON com ids.
-Quem valida, calcula e grava é o backend: preço, nome e total vêm **sempre do banco**, e a comanda só
-nasce depois que o cliente confirma o resumo. O pedido é para **retirada no balcão** e o pagamento
-continua no caixa.
+`python -m app.worker` (mesma imagem da API) roda, a cada `MANUTENCAO_INTERVALO_MIN` (60, com lock
+no Redis para dois workers não rodarem juntos), a limpeza de `refresh_tokens` vencidos há mais de 1
+dia e de dispositivos pareados vencidos há mais de 30. `SIGTERM` termina o passo em curso (até
+`WORKER_SHUTDOWN_S`) e sai. `WORKER_EMBUTIDO=true` roda o loop dentro da API (só para
+desenvolvimento).
 
-### Fluxo
-
-1. A Meta chama `POST /webhooks/whatsapp`. O backend valida `X-Hub-Signature-256` (HMAC-SHA256 do
-   corpo bruto, em tempo constante), grava a mensagem (`message_id` único = idempotência) e responde
-   **200 na hora**. Assinatura inválida: 403 e nada é gravado.
-2. O webhook **só grava** (`recebida`) e responde 200; quem processa é o **worker** durável
-   (`python -m app.worker`, veja *Worker do bot*). Com sessão e `UnitOfWork` próprios por mensagem, ele
-   carrega o cardápio **ativo**, chama o Gemini e valida o JSON contra o cardápio (id inexistente, inativo, sem preço,
-   quantidade fora de 1..99, mais de 20 itens, campo extra como `preco`/`desconto` etc.).
-3. Pedido válido: resumo + total calculados pelo backend e a pergunta de confirmação. Ambíguo: uma
-   pergunta por vez. Cardápio: lista do banco. "Falar com atendente": o bot fica mudo por
-   `BOT_HANDOFF_TTL_MIN` e o atendente é avisado.
-4. "Sim" sobre um rascunho **vigente** (`BOT_RASCUNHO_TTL_MIN`): numa única transação nasce a comanda
-   (`origem = whatsapp`, `aberta_por_id = NULL`, `cliente_contato = wa_id`, itens com preço e nome
-   congelados) e a auditoria `abrir_via_whatsapp` (`usuario_id` nulo). Se o preço mudou entre o
-   resumo e a confirmação, o bot mostra o novo total e pede nova confirmação.
-5. O atendente é avisado por SSE (`GET /eventos/pedidos`, `Authorization: Bearer`). É só um aviso: a
-   verdade é `GET /comandas?origem=whatsapp&status=aberta`. O estoque só baixa no fechamento, no caixa.
-
-Falhas: Gemini fora do ar ou JSON fora do contrato → resposta fixa, conversa vai para `humano` e o
-atendente é avisado. Falha ao enviar a resposta → a comanda **não** é desfeita (`resposta_status =
-falhou`, uma nova tentativa, atendente avisado). Erro de banco → rollback total.
-
-### Variáveis de ambiente
-
-| Variável | Para quê |
-|---|---|
-| `BOT_ATIVO` | `false` (padrão): o webhook grava e responde 200, mas não processa nem responde |
-| `WHATSAPP_VERIFY_TOKEN` | string sua; é a mesma cadastrada no painel da Meta (handshake do GET) |
-| `WHATSAPP_APP_SECRET` | App Secret do app Meta (valida a assinatura) |
-| `WHATSAPP_ACCESS_TOKEN` | token **permanente** de um usuário de sistema (o temporário expira em 24 h) |
-| `WHATSAPP_PHONE_NUMBER_ID` | id do número remetente |
-| `WHATSAPP_GRAPH_VERSION` | versão da Graph API (padrão `v21.0`) |
-| `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_TIMEOUT_S` | chave, modelo (configurável, não fixo no código) e timeout (10 s) |
-| `BOT_RASCUNHO_TTL_MIN` / `BOT_HANDOFF_TTL_MIN` | 30 / 60 min |
-| `BOT_MAX_ITENS` / `BOT_MAX_COMANDAS_ABERTAS` | 20 itens por pedido / 3 comandas abertas por número |
-| `BOT_RATE_LIMIT_MSGS` / `BOT_RATE_LIMIT_JANELA_S` | 15 mensagens por 600 s por número |
-| `BOT_GEMINI_MAX_DIA` | teto diário de chamadas ao Gemini (2000); ao estourar, o bot vai para `humano` e avisa o gestor |
-| `BOT_RETENCAO_DIAS` | dias de retenção do texto das mensagens (30) |
-
-Segredos são `SecretStr`, sem valor padrão. **Em produção com `BOT_ATIVO=true`, faltar qualquer
-segredo ou usar o placeholder do `.env.example` impede a API de subir.**
-
-### Configurando na Meta (uma vez)
-
-1. Em developers.facebook.com, crie um app e adicione o produto **WhatsApp**. Anote o
-   *Phone number ID* e o *App Secret*; gere um token permanente com um usuário de sistema.
-2. Suba a API com `BOT_ATIVO=false` e exponha-a em **HTTPS público** (em desenvolvimento, `ngrok` ou
-   `cloudflared tunnel`).
-3. No painel do WhatsApp → *Configuration* → *Webhook*: URL `https://<seu-host>/webhooks/whatsapp` e o
-   mesmo `WHATSAPP_VERIFY_TOKEN`. Assine o campo **`messages`**.
-4. Com o número de teste da Meta, cadastre seu celular como destinatário, mude `BOT_ATIVO=true`,
-   reinicie e mande "quero um açaí" para o número do app.
-5. Acompanhe em `GET /bot/mensagens` e `GET /bot/status` (admin e gerente).
-
-### Conexão por QR code (Evolution) — opcional
-
-Alternativa à API oficial: o dono escaneia um QR code e o número dele passa a alimentar o bot, como
-no WhatsApp Web. Ligue com `WHATSAPP_PROVIDER=evolution` e suba o gateway:
-`docker compose --profile qrcode up -d`.
-
-> **Risco:** é um cliente **não oficial** (simula o WhatsApp Web). Viola os termos do WhatsApp e o
-> **número pode ser banido**. Prefira um número só para pedidos. O gateway enxerga **todas** as
-> conversas do número; use `BOT_NUMEROS_PERMITIDOS` se for o número pessoal do dono. O bot ignora
-> grupos, status, canais, reações e o que o próprio dono digita (`fromMe`).
-
-Como conectar (admin/gerente): `POST /bot/conexao` devolve `{status, qrcode, numero}`. Mostre
-`qrcode` (data URI PNG) em um `<img>` e repita a chamada a cada ~20 s (o QR expira) até
-`status = conectado`; `GET /bot/conexao` consulta o estado e `DELETE /bot/conexao` desconecta. O dono
-escaneia em *WhatsApp → Aparelhos conectados → Conectar um aparelho*. O gateway chama
-`POST /webhooks/whatsapp/evolution` com o header `x-webhook-secret` (`EVOLUTION_WEBHOOK_SECRET`);
-sem o segredo certo, 403 e nada é gravado. Com o provedor oficial, essas rotas respondem 409
-`conexao_nao_suportada`.
-
-**Não foi validado contra um Evolution real** (os testes usam um servidor simulado). O formato dos
-eventos e das rotas varia entre versões do gateway; o primeiro QR real é o teste de verdade. Se algo
-divergir, os pontos a ajustar estão só em `app/infrastructure/whatsapp/evolution.py`.
-
-### Gestão e privacidade (LGPD)
-
-- `GET /bot/mensagens` e `/bot/status` (admin/gerente): o número sai **mascarado**
-  (`+55 •• •••••-1234`) e o texto da mensagem não é exposto. O número completo só existe em
-  `comandas.cliente_contato`, visível a quem opera comandas.
-- Logs: sem segredo e sem texto de mensagem; o número aparece mascarado.
-- O texto das mensagens é guardado por `BOT_RETENCAO_DIAS`. Agende diariamente:
-
-```bash
-python -m scripts.limpar_mensagens_bot
-```
-
-  Ele anula `texto` das mensagens vencidas e mantém `message_id`/status (idempotência e auditoria).
-- **Pedido de apagamento pelo cliente (manual):** apague o texto e a conversa do número, e anonimize
-  a comanda se o cliente pedir:
-  `UPDATE whatsapp_mensagens SET texto = NULL WHERE wa_id = '<numero>'; DELETE FROM conversas_whatsapp WHERE wa_id = '<numero>';`
-  e, se necessário, `UPDATE comandas SET cliente_nome = 'Cliente removido', cliente_contato = NULL WHERE cliente_contato = '<numero>';`.
-
-### Worker do bot (Fase 6)
-
-A tabela `whatsapp_mensagens` é a fila. O worker (`python -m app.worker`, mesma imagem da API):
-
-1. **reivindica** a próxima `recebida` com `FOR UPDATE SKIP LOCKED` (passa para `processando`,
-   `reservada_em`, `tentativas += 1`). Só pega uma mensagem se **não houver anterior do mesmo número**
-   em `recebida`/`processando`: o estado da conversa nunca corre em paralelo nem fora de ordem, e
-   números diferentes processam em paralelo (vários workers);
-2. executa o `ProcessarMensagem` (a regra do bot não mudou). Erro inesperado devolve a mensagem à
-   fila; a comanda é criada e a mensagem finalizada na **mesma transação**, e uma mensagem que já
-   tem `comanda_id` nunca é reprocessada (só a confirmação é reenviada);
-3. **recupera** mensagens `processando` há mais de `BOT_WORKER_TIMEOUT_S` (120 s): voltam à fila
-   (a cada ~30 s) e, após `BOT_WORKER_MAX_TENTATIVAS` (3), viram `falhou` (`tentativas_esgotadas`)
-   com aviso `falha_processamento` ao atendente;
-4. a cada `MANUTENCAO_INTERVALO_MIN` (60, com lock no Redis para 2 workers não rodarem juntos): retenção
-   LGPD (a mesma função de `scripts/limpar_mensagens_bot.py`) e remoção de `refresh_tokens` vencidos
-   há mais de 1 dia;
-5. `SIGTERM`: para de reivindicar, termina a mensagem em curso (até `BOT_WORKER_SHUTDOWN_S`) e sai.
-
-`GET /bot/status` ganhou `fila_pendente`, `mais_antiga_s` e `worker_ativo` (heartbeat no Redis, TTL
-30 s; `null` sem Redis). `WORKER_EMBUTIDO=true` roda o loop dentro da API (só para desenvolvimento).
+> **Bot do WhatsApp removido.** O bot (webhook, fila, Gemini e conexão por QR code Evolution) saiu
+> do sistema. A migration `0014` **apaga** as tabelas `whatsapp_mensagens` e `conversas_whatsapp`;
+> as comandas que ele abriu continuam (`origem = whatsapp`, `aberta_por_id` nulo). Variáveis
+> `BOT_*`, `WHATSAPP_*`, `GEMINI_*` e `EVOLUTION_*` do `.env` não são mais lidas e podem ser apagadas.
 
 ## Avisos no celular por QR code
 
 O PC do balcão gera um QR; o celular lê, vira um **dispositivo pareado** e passa a receber os avisos
-do bot (novo pedido, cliente pediu atendente, falhas) e a ver as comandas abertas, mesmo longe do
-balcão. O back não gera a imagem do QR: o front monta `<origem do front>/parear?c=<codigo>`.
+do sistema e a ver as comandas abertas, mesmo longe do balcão. **Hoje nenhuma funcionalidade publica
+avisos** (o bot era a única fonte): o pareamento, o SSE e o Web Push seguem prontos para a próxima. O back não gera a imagem do QR: o front monta `<origem do front>/parear?c=<codigo>`.
 
 | Quem | Rota | Para quê |
 |---|---|---|
@@ -492,7 +380,7 @@ balcão. O back não gera a imagem do QR: o front monta `<origem do front>/parea
 | Balcão (login) | `GET /dispositivos`, `DELETE /dispositivos/{id}` | lista e revoga celulares |
 | Celular (`Bearer <token>`) | `GET /dispositivos/eu` | valida o token (401 = revogado: peça novo QR) |
 | Celular | `GET /dispositivos/eu/eventos` | o mesmo SSE de `/eventos/pedidos` |
-| Celular | `GET /dispositivos/eu/comandas-abertas?origem=` | pedidos abertos (padrão: WhatsApp); só leitura |
+| Celular | `GET /dispositivos/eu/comandas-abertas?origem=` | comandas abertas (`origem` opcional); só leitura |
 | Celular | `GET /dispositivos/eu/push/chave`, `PUT`/`DELETE /dispositivos/eu/push` | Web Push (abaixo) |
 
 Segurança: o código e o token têm 256 bits e só o hash vai ao banco; o código é queimado numa única
@@ -508,7 +396,7 @@ bloqueada, configure as chaves VAPID (`python -m scripts.gerar_vapid` e as vari�
 `GET /dispositivos/eu/push/chave` devolve `chave_publica: null` e o front usa só o SSE. O front
 registra um service worker, faz `pushManager.subscribe({ applicationServerKey: chave_publica })` e
 envia o `PushSubscription.toJSON()` em `PUT /dispositivos/eu/push`. O payload do push é
-`{tipo, titulo, corpo}`, sem telefone nem texto do cliente. Requer HTTPS (o Caddy da Fase 6 já
+`{tipo, titulo, corpo}`, sem telefone nem texto do cliente (título e corpo vêm dos dados do aviso). Requer HTTPS (o Caddy da Fase 6 já
 cobre) e, no iPhone, o app instalado na tela inicial (PWA).
 
 ## Produção (Fase 6)
@@ -524,16 +412,16 @@ Runbook completo em [`docs/operacao.md`](docs/operacao.md). Resumo:
   senha e `appendonly`) e `deploy/Caddyfile` (HTTPS automático, limite de body, SSE sem buffer,
   `/metrics` bloqueado para fora).
 - **Redis** (`REDIS_URL`, obrigatório em produção; chaves `acai:<ambiente>:` sem dado pessoal em
-  claro): rate limit de login/refresh/bot, teto diário do Gemini e avisos do SSE (Pub/Sub). Com o
-  Redis fora do ar: login e limitador do bot degradam para memória local (log `ERROR`); o **teto do
-  Gemini é fail-closed** (bot passa ao atendente); SSE só na mesma réplica; `/ready` dá 503.
+  claro): rate limit de login/refresh e avisos do SSE (Pub/Sub). Com o
+  Redis fora do ar: o login degrada para memória local (log `ERROR`); SSE só na mesma réplica;
+  `/ready` dá 503.
 - **Logs**: JSON, um por linha, com `request_id` (`X-Request-ID` aceito só se casar
   `^[A-Za-z0-9._-]{8,64}$`), `usuario_id`, rota por **template** e **nunca** query string, token,
   senha, e-mail, número ou texto de mensagem (filtro de redação). Exceção não tratada devolve
   `500 {"code":"erro_interno","request_id":...}` sem stacktrace (o traceback fica no log).
 - **Saúde e métricas**: `GET /health` (liveness) e `GET /ready` (banco, Redis e `alembic_version` no
   head; 503 com booleanos, sem detalhe). `GET /metrics` (Prometheus, Bearer `METRICS_TOKEN`):
-  `http_requests_total`, `http_request_duration_seconds`, `bot_*`, `gemini_*`, `whatsapp_envios_total`,
+  `http_requests_total`, `http_request_duration_seconds`,
   `login_falhas_total`, `refresh_reuso_total`, `sse_inscritos`, `redis_falhas_total`.
 - **Borda**: `TRUSTED_PROXIES` (uvicorn `--proxy-headers`; `*` recusado), `ALLOWED_HOSTS`, CORS sem `*`
   nem localhost, limite de body **em stream** em todas as rotas (413), `Content-Security-Policy`,
@@ -543,7 +431,7 @@ Runbook completo em [`docs/operacao.md`](docs/operacao.md). Resumo:
 - **Backup**: `deploy/backup.sh` (`pg_dump -Fc`, criptografado com `age` antes de sair, 7 diários + 4
   semanais em bucket S3-compatível) e `deploy/restore.sh`; o CI testa dump → restore → `alembic check`.
 - **CI/CD**: `ci.yml` (PostgreSQL + Redis, `pytest` com os marcadores `postgres` e `redis`, downgrade
-  `0012 → 0010 → head`, backup/restore, build da imagem, `trivy`, validação do compose e do
+  `0014 → 0012 → head` e `→ 0009 → head`, backup/restore, build da imagem, `trivy`, validação do compose e do
   Caddyfile) e `deploy.yml` (manual ou tag `v*`, GHCR, SSH, `migrate`, espera `/ready`, *smoke test*,
   **rollback automático** se o `/ready` não ficar verde; segredos no Environment `production`).
 

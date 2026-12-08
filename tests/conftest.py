@@ -5,12 +5,9 @@ os.environ["SECRET_KEY"] = "chave-de-teste-com-mais-de-trinta-e-dois-caracteres"
 os.environ["ENVIRONMENT"] = "test"
 
 from collections.abc import AsyncIterator, Awaitable, Callable  # noqa: E402
-from dataclasses import dataclass  # noqa: E402
-from typing import Any  # noqa: E402
 
 import pytest  # noqa: E402
-from fastapi import FastAPI  # noqa: E402
-from httpx import ASGITransport, AsyncClient, Response  # noqa: E402
+from httpx import ASGITransport, AsyncClient  # noqa: E402
 from sqlalchemy.ext.asyncio import (  # noqa: E402
     AsyncSession,
     async_sessionmaker,
@@ -18,43 +15,18 @@ from sqlalchemy.ext.asyncio import (  # noqa: E402
 )
 from sqlalchemy.pool import StaticPool  # noqa: E402
 
-from app.application.bot.use_cases.worker import ReivindicarEProcessar  # noqa: E402
 from app.bootstrap.container import (  # noqa: E402
-    build_processar_mensagem,
-    build_uow_factory,
-    get_bot_session_factory,
-    get_contador,
     get_db,
     get_hasher,
-    get_interpretador,
-    get_limitador,
     get_login_throttle,
-    get_mensageiro,
-    get_notificador,
     get_refresh_throttle_singleton,
 )
-from app.config import Settings, get_settings  # noqa: E402
 from app.domain.usuarios.entities import Papel, Usuario  # noqa: E402
-from app.infrastructure.bot_limites import (  # noqa: E402
-    ContadorGeminiDiario,
-    LimitadorJanelaDeslizante,
-)
 from app.infrastructure.persistence.registry import Base  # noqa: E402
 from app.infrastructure.persistence.usuarios.repository import (  # noqa: E402
     SqlAlchemyUsuarioRepository,
 )
 from app.main import create_app  # noqa: E402
-from tests.bot_helpers import (  # noqa: E402
-    SEGREDO_APP,
-    VERIFY_TOKEN,
-    FakeInterpretador,
-    FakeMensageiro,
-    FakeNotificador,
-    assinar,
-    corpo_json,
-    so_intencao,
-)
-from tests.comandas_helpers import Semente, semear_cardapio  # noqa: E402
 
 SENHA = "senha-forte-123"
 
@@ -175,111 +147,3 @@ async def pg_client(pg_session: AsyncSession) -> AsyncIterator[AsyncClient]:
     get_refresh_throttle_singleton().zerar_tudo()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         yield c
-
-
-# --- bot do WhatsApp: API completa com fakes de WhatsApp e Gemini (sem rede) -------------------
-
-
-@dataclass
-class BotCtx:
-    client: AsyncClient
-    app: FastAPI
-    factory: async_sessionmaker[AsyncSession]
-    mensageiro: FakeMensageiro
-    notificador: FakeNotificador
-    interpretador: FakeInterpretador
-    sem: Semente
-    settings: Settings
-    limitador: LimitadorJanelaDeslizante
-    contador: ContadorGeminiDiario
-    ativo: bool = True
-    repetir_falhas: bool = False
-
-    async def processar(self) -> int:
-        """Roda o worker até a fila esvaziar (o webhook só grava `recebida`)."""
-        passo = ReivindicarEProcessar(
-            build_uow_factory(self.factory),
-            lambda uow: build_processar_mensagem(
-                uow,
-                self.settings,
-                self.mensageiro,
-                self.interpretador,
-                self.notificador,
-                self.limitador,
-                self.contador,
-                repetir_falhas=self.repetir_falhas,
-            ),
-        )
-        total = 0
-        while await passo.executar():
-            total += 1
-        return total
-
-    async def post(
-        self,
-        payload: dict[str, Any],
-        *,
-        assinatura: str | None | bool = True,
-        processar: bool = True,
-    ) -> Response:
-        corpo = corpo_json(payload)
-        headers = {"Content-Type": "application/json"}
-        if assinatura is True:
-            headers["X-Hub-Signature-256"] = assinar(corpo)
-        elif isinstance(assinatura, str):
-            headers["X-Hub-Signature-256"] = assinatura
-        resposta = await self.client.post("/webhooks/whatsapp", content=corpo, headers=headers)
-        if processar:
-            await self.processar()
-        return resposta
-
-
-@pytest.fixture
-async def bot_ctx(factory: async_sessionmaker[AsyncSession]) -> AsyncIterator[BotCtx]:
-    async with factory() as s:
-        sem = await semear_cardapio(s)
-    app = create_app()
-    settings = Settings(  # type: ignore[call-arg]
-        _env_file=None,
-        database_url="sqlite+aiosqlite:///:memory:",
-        secret_key=os.environ["SECRET_KEY"],
-        environment="test",
-        bot_ativo=True,
-        whatsapp_verify_token=VERIFY_TOKEN,
-        whatsapp_app_secret=SEGREDO_APP,
-        whatsapp_access_token="acesso-de-teste",
-        whatsapp_phone_number_id="123",
-        gemini_api_key="chave-de-teste",
-    )
-    limitador = LimitadorJanelaDeslizante(settings.bot_rate_limit_msgs, 600)
-    contador = ContadorGeminiDiario(settings.bot_gemini_max_dia)
-    ctx = BotCtx(
-        client=None,  # type: ignore[arg-type]
-        app=app,
-        factory=factory,
-        mensageiro=FakeMensageiro(),
-        notificador=FakeNotificador(),
-        interpretador=FakeInterpretador(so_intencao("outro")),
-        sem=sem,
-        settings=settings,
-        limitador=limitador,
-        contador=contador,
-    )
-
-    async def _db() -> AsyncIterator[AsyncSession]:
-        async with factory() as s:
-            yield s
-
-    app.dependency_overrides[get_db] = _db
-    app.dependency_overrides[get_settings] = lambda: settings
-    app.dependency_overrides[get_bot_session_factory] = lambda: factory
-    app.dependency_overrides[get_mensageiro] = lambda: ctx.mensageiro
-    app.dependency_overrides[get_interpretador] = lambda: ctx.interpretador
-    app.dependency_overrides[get_notificador] = lambda: ctx.notificador
-    app.dependency_overrides[get_limitador] = lambda: limitador
-    app.dependency_overrides[get_contador] = lambda: contador
-    get_login_throttle().zerar_tudo()
-    get_refresh_throttle_singleton().zerar_tudo()
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
-        ctx.client = c
-        yield ctx

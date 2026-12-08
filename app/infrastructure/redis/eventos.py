@@ -11,7 +11,7 @@ import logging
 
 from redis.asyncio import Redis
 
-from app.application.bot.ports import EventoAtendente
+from app.application.shared.avisos import EventoAtendente
 from app.infrastructure.notificacoes import Broadcaster
 from app.infrastructure.redis.cliente import ERROS_REDIS, registrar_falha_redis, tentar
 

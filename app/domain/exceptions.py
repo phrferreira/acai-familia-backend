@@ -177,18 +177,6 @@ class PeriodoInvalido(DomainError):
         self.motivo = motivo
 
 
-class AssinaturaInvalida(DomainError):
-    """Webhook sem a assinatura HMAC válida (nada é processado nem gravado)."""
-
-
-class ConexaoNaoSuportada(DomainError):
-    """A conexão por QR code só existe com `WHATSAPP_PROVIDER=evolution`."""
-
-
-class GatewayIndisponivel(DomainError):
-    """O gateway do WhatsApp (Evolution) não respondeu ou recusou a chamada."""
-
-
 class CodigoPareamentoInvalido(DomainError):
     """Codigo de pareamento desconhecido, expirado ou ja usado (a mensagem nao distingue)."""
 

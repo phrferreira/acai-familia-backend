@@ -7,19 +7,19 @@ from httpx import AsyncClient
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.application.bot.ports import EventoAtendente
 from app.application.dispositivos.notificar_push import (
     NotificadorComPush,
     ResultadoPush,
     mensagem_push,
 )
+from app.application.shared.avisos import EventoAtendente
 from app.bootstrap.container import build_uow, build_uow_factory
 from app.domain.comandas.entities import Comanda, OrigemComanda
 from app.domain.dispositivos.entidades import AssinaturaPush, hash_segredo
 from app.domain.usuarios.entities import Papel
 from app.infrastructure.persistence.dispositivos.models import DispositivoModel
 from app.infrastructure.persistence.usuarios.models import UsuarioModel
-from tests.bot_helpers import FakeNotificador
+from tests.avisos_helpers import FakeNotificador
 from tests.conftest import AuthHeaders
 
 ASSINATURA = {
@@ -156,12 +156,12 @@ async def test_comandas_abertas_do_celular(
             )
         await s.commit()
 
-    padrao = (await client.get("/dispositivos/eu/comandas-abertas", headers=celular)).json()
-    assert [c["cliente_nome"] for c in padrao["itens"]] == ["Zap"]
-    todas = (
+    todas = (await client.get("/dispositivos/eu/comandas-abertas", headers=celular)).json()
+    assert {c["cliente_nome"] for c in todas["itens"]} == {"Zap", "Balcão"}
+    balcao = (
         await client.get("/dispositivos/eu/comandas-abertas?origem=balcao", headers=celular)
     ).json()
-    assert [c["cliente_nome"] for c in todas["itens"]] == ["Balcão"]
+    assert [c["cliente_nome"] for c in balcao["itens"]] == ["Balcão"]
 
 
 async def test_push_chave_e_assinatura(client: AsyncClient, auth_headers: AuthHeaders) -> None:
@@ -241,18 +241,18 @@ async def test_pedido_dispara_sse_e_push(
 
     await notificador.publicar(
         EventoAtendente(
-            "pedido_whatsapp",
-            {"comanda_id": 1, "cliente_nome": "Ana", "qtd_itens": 2, "total": "30.00"},
+            "novo_aviso",
+            {"titulo": "Novo aviso", "corpo": "Ana · 2 item(ns)"},
         )
     )
     await _aguardar(notificador)
 
-    assert interno.tipos == ["pedido_whatsapp"]
+    assert interno.tipos == ["novo_aviso"]
     assert len(enviador.enviados) == 1
     endpoint, msg = enviador.enviados[0]
     assert endpoint == "https://push.exemplo.com/abc"
-    assert msg["titulo"] == "Novo pedido no WhatsApp"
-    assert "Ana" in msg["corpo"] and msg["tipo"] == "pedido_whatsapp"
+    assert msg["titulo"] == "Novo aviso"
+    assert "Ana" in msg["corpo"] and msg["tipo"] == "novo_aviso"
 
 
 async def test_assinatura_expirada_e_removida(
@@ -263,7 +263,7 @@ async def test_assinatura_expirada_e_removida(
     notificador = NotificadorComPush(
         FakeNotificador(), build_uow_factory(factory), FakeEnviador("expirada")
     )
-    await notificador.publicar(EventoAtendente("humano", {}))
+    await notificador.publicar(EventoAtendente("aviso", {}))
     await _aguardar(notificador)
     async with factory() as s:
         assert await build_uow(s).dispositivos.listar_pushes() == []
@@ -276,22 +276,23 @@ async def test_falha_no_push_nao_derruba_o_aviso(factory: async_sessionmaker[Asy
 
     interno = FakeNotificador()
     notificador = NotificadorComPush(interno, build_uow_factory(factory), Quebrado())  # type: ignore[arg-type]
-    await notificador.publicar(EventoAtendente("humano", {}))
+    await notificador.publicar(EventoAtendente("aviso", {}))
     await _aguardar(notificador)
-    assert interno.tipos == ["humano"]
+    assert interno.tipos == ["aviso"]
 
 
 async def test_sem_vapid_so_o_sse(factory: async_sessionmaker[AsyncSession]) -> None:
     interno = FakeNotificador()
     await NotificadorComPush(interno, build_uow_factory(factory), None).publicar(
-        EventoAtendente("humano", {})
+        EventoAtendente("aviso", {})
     )
-    assert interno.tipos == ["humano"]
+    assert interno.tipos == ["aviso"]
 
 
-def test_mensagens_de_push_nao_vazam_telefone() -> None:
-    evento = EventoAtendente("humano", {"wa_id": "55119****1234", "motivo": "cliente_pediu"})
-    msg = mensagem_push(evento)
-    assert "55119" not in msg["titulo"] + msg["corpo"]
-    for tipo in ("falha_gemini", "falha_envio", "falha_processamento", "teto_gemini"):
-        assert mensagem_push(EventoAtendente(tipo, {}))["titulo"]
+def test_mensagem_de_push_usa_so_titulo_e_corpo_e_tem_padrao() -> None:
+    evento = EventoAtendente("x", {"titulo": "T", "corpo": "C", "telefone": "5511987651234"})
+    assert mensagem_push(evento) == {"titulo": "T", "corpo": "C"}
+    assert mensagem_push(EventoAtendente("x", {"telefone": "5511987651234"})) == {
+        "titulo": "Aviso",
+        "corpo": "",
+    }

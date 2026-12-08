@@ -124,7 +124,7 @@ class ListarInsumos:
 
 
 class ListarAlertasEstoque:
-    """Insumos ativos com saldo <= mínimo. Notificação ativa (push/WhatsApp) não faz parte."""
+    """Insumos ativos com saldo <= mínimo. Notificação ativa não faz parte."""
 
     def __init__(self, uow: UnitOfWork) -> None:
         self._uow = uow

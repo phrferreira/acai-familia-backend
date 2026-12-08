@@ -22,7 +22,7 @@ def main() -> None:
         forwarded_allow_ips=settings.forwarded_allow_ips,
         access_log=False,
         log_config=None,  # o logging é configurado pela app (JSON, com redação)
-        timeout_graceful_shutdown=int(settings.bot_worker_shutdown_s),
+        timeout_graceful_shutdown=int(settings.worker_shutdown_s),
     )
 
 
