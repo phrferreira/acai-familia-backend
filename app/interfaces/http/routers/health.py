@@ -11,7 +11,7 @@ from app.bootstrap.saude import metricas_autorizadas, prontidao, renderizar_metr
 router = APIRouter(tags=["infra"])
 
 
-@router.get("/health")
+@router.api_route("/health", methods=["GET", "HEAD"])
 async def health(settings: SettingsDep) -> dict[str, str]:
     """Liveness: estático, sem I/O (HEALTHCHECK do container)."""
     return {"status": "ok", "versao": settings.git_sha}
