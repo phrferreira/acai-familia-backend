@@ -31,6 +31,7 @@ def _item(m: ItemComandaModel) -> ItemComanda:
         preco_unitario=m.preco_unitario,
         quantidade=m.quantidade,
         observacao=m.observacao,
+        peso_kg=m.peso_kg,
         adicionais=[
             AdicionalItem(a.adicional_id, a.nome, a.preco_unitario, a.quantidade)
             for a in m.adicionais
@@ -103,6 +104,7 @@ class SqlAlchemyComandaRepository:
             quantidade=item.quantidade,
             preco_unitario=item.preco_unitario,
             observacao=item.observacao,
+            peso_kg=item.peso_kg,
             adicionais=[
                 ItemComandaAdicionalModel(
                     adicional_id=a.adicional_id,
@@ -124,10 +126,17 @@ class SqlAlchemyComandaRepository:
         return m
 
     async def atualizar_item(
-        self, comanda_id: int, item_id: int, quantidade: int, observacao: str | None
+        self,
+        comanda_id: int,
+        item_id: int,
+        quantidade: int,
+        observacao: str | None,
+        peso_kg: Decimal | None = None,
     ) -> None:
         m = await self._modelo_item(comanda_id, item_id)
         m.quantidade, m.observacao = quantidade, observacao
+        if peso_kg is not None:
+            m.peso_kg = peso_kg
         await self._s.flush()
 
     async def remover_item(self, comanda_id: int, item_id: int) -> None:

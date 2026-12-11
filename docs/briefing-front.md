@@ -37,6 +37,15 @@ Categorias, tamanhos, adicionais e produtos, todos com criar, listar, atualizar,
 (`/categorias`, `/tamanhos`, `/adicionais`, `/produtos`). Preço por produto e tamanho:
 `PUT /produtos/{id}/tamanhos/{tamanho_id}`. Item inativo some do atendimento mas o histórico fica.
 
+**Venda por peso** (açaí, creme, sorvete): produto com `vendido_por_peso: true` (em `POST/PATCH
+/produtos`) tem preço por **kg**, cadastrado num tamanho "Kg" (`PUT /produtos/{id}/tamanhos/{tamanho_id}`),
+e a ficha técnica dele é **por kg**. Ao lançar o item, mande `peso_kg` (3 casas, até 99,999) lido da
+balança; a quantidade é sempre 1. O subtotal é `preço do kg × peso` arredondado em centavos (meio para
+cima). `PATCH .../itens/{id}` aceita `peso_kg` para repesar. O item devolve `peso_kg` (nulo nos
+produtos unitários) e `preco_unitario` continua sendo o preço do kg congelado. Fechar a comanda baixa
+o estoque pelo peso (ficha × kg). Erros: `peso_obrigatorio`, `produto_nao_vendido_por_peso`,
+`quantidade_invalida_para_peso`, `item_nao_vendido_por_peso`, `peso_invalido`.
+
 ### 4. Estoque (admin/gerente)
 Insumos (`/estoque/insumos`), movimentações de entrada, saída e ajuste
 (`POST/GET /estoque/insumos/{id}/movimentacoes`), alertas de estoque baixo (`GET /estoque/alertas`).

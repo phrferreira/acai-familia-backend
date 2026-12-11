@@ -25,7 +25,13 @@ def _tamanho(m: TamanhoModel) -> Tamanho:
 
 
 def _produto(m: ProdutoModel) -> Produto:
-    return Produto(id=m.id, nome=m.nome, categoria_id=m.categoria_id, ativo=m.ativo)
+    return Produto(
+        id=m.id,
+        nome=m.nome,
+        categoria_id=m.categoria_id,
+        ativo=m.ativo,
+        vendido_por_peso=m.vendido_por_peso,
+    )
 
 
 def _adicional(m: AdicionalModel) -> Adicional:
@@ -171,7 +177,12 @@ class SqlAlchemyCardapioRepository:
         return _produto(m) if m else None
 
     async def adicionar_produto(self, produto: Produto) -> Produto:
-        m = ProdutoModel(nome=produto.nome, categoria_id=produto.categoria_id, ativo=produto.ativo)
+        m = ProdutoModel(
+            nome=produto.nome,
+            categoria_id=produto.categoria_id,
+            ativo=produto.ativo,
+            vendido_por_peso=produto.vendido_por_peso,
+        )
         self._s.add(m)
         await self._s.flush()
         return _produto(m)
@@ -181,6 +192,7 @@ class SqlAlchemyCardapioRepository:
         if m is None:
             raise ValueError("Produto não existe")
         m.nome, m.categoria_id, m.ativo = produto.nome, produto.categoria_id, produto.ativo
+        m.vendido_por_peso = produto.vendido_por_peso
         await self._s.flush()
         return _produto(m)
 

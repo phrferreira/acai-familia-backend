@@ -98,16 +98,20 @@ class PaginaAdicionaisOut(BaseModel):
 class ProdutoCreateIn(EntradaEstrita):
     nome: Nome
     categoria_id: int
+    vendido_por_peso: bool = Field(
+        default=False, description="Preço por kg (tamanho Kg); o valor sai do peso da balança"
+    )
 
 
 class ProdutoUpdateIn(EntradaEstrita):
     nome: Nome | None = None
     categoria_id: int | None = None
+    vendido_por_peso: bool | None = None
 
     @model_validator(mode="after")
     def _ao_menos_um_campo(self) -> Self:
-        if self.nome is None and self.categoria_id is None:
-            raise ValueError("Informe ao menos um campo: nome ou categoria_id")
+        if self.nome is None and self.categoria_id is None and self.vendido_por_peso is None:
+            raise ValueError("Informe ao menos um campo: nome, categoria_id ou vendido_por_peso")
         return self
 
 
@@ -125,6 +129,7 @@ class ProdutoOut(BaseModel):
     nome: str
     categoria_id: int
     ativo: bool
+    vendido_por_peso: bool
     precos: list[PrecoTamanhoOut]
 
     @classmethod
@@ -134,6 +139,7 @@ class ProdutoOut(BaseModel):
             nome=p.produto.nome,
             categoria_id=p.produto.categoria_id,
             ativo=p.produto.ativo,
+            vendido_por_peso=p.produto.vendido_por_peso,
             precos=[PrecoTamanhoOut(tamanho_id=x.tamanho_id, preco=x.preco) for x in p.precos],
         )
 

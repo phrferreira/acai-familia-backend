@@ -1,4 +1,5 @@
 from datetime import datetime
+from decimal import Decimal
 from typing import Annotated, Self
 
 from pydantic import BaseModel, Field, StrictInt, StringConstraints, model_validator
@@ -20,6 +21,8 @@ ClienteNome = Annotated[str, StringConstraints(strip_whitespace=True, min_length
 ClienteContato = Annotated[str, StringConstraints(strip_whitespace=True, max_length=60)]
 Observacao = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
 QuantidadeItem = Annotated[StrictInt, Field(ge=1, le=99)]
+# Peso da balança em kg: > 0, até 3 casas (gramas) e 99,999 kg (o domínio revalida).
+PesoKg = Annotated[Decimal, Field(gt=0, le=Decimal("99.999"), max_digits=5, decimal_places=3)]
 
 
 class ComandaIn(EntradaEstrita):
@@ -43,16 +46,22 @@ class ItemIn(EntradaEstrita):
     quantidade: QuantidadeItem = 1
     adicionais: list[AdicionalPedidoIn] = Field(default_factory=list, max_length=20)
     observacao: Observacao | None = None
+    peso_kg: PesoKg | None = Field(
+        default=None,
+        description="Peso da balança em kg. Obrigatório em produto vendido por peso "
+        "(a quantidade fica 1) e proibido nos demais.",
+    )
 
 
 class ItemUpdateIn(EntradaEstrita):
     quantidade: QuantidadeItem | None = None
     observacao: Observacao | None = Field(default=None, description='"" limpa a observação')
+    peso_kg: PesoKg | None = Field(default=None, description="Novo peso (só item por peso)")
 
     @model_validator(mode="after")
     def _ao_menos_um_campo(self) -> Self:
-        if self.quantidade is None and self.observacao is None:
-            raise ValueError("Informe ao menos um campo: quantidade ou observacao")
+        if self.quantidade is None and self.observacao is None and self.peso_kg is None:
+            raise ValueError("Informe ao menos um campo: quantidade, observacao ou peso_kg")
         return self
 
 
@@ -90,6 +99,7 @@ class ItemComandaOut(BaseModel):
     nome_tamanho: str
     quantidade: int
     preco_unitario: DinheiroOut
+    peso_kg: QuantidadeOut | None
     observacao: str | None
     adicionais: list[AdicionalItemOut]
     subtotal: DinheiroOut
@@ -104,6 +114,7 @@ class ItemComandaOut(BaseModel):
             nome_tamanho=i.nome_tamanho,
             quantidade=i.quantidade,
             preco_unitario=i.preco_unitario,
+            peso_kg=i.peso_kg,
             observacao=i.observacao,
             adicionais=[AdicionalItemOut.de_entidade(a) for a in i.adicionais],
             subtotal=subtotal_item(i),

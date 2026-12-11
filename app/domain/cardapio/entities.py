@@ -30,9 +30,13 @@ class Tamanho(ComId):
 
 @dataclass
 class Produto(ComId):
+    """`vendido_por_peso`: o preço do produto é por kg (tamanho "Kg") e o valor da venda sai
+    do peso informado na balança, em vez de uma quantidade de unidades."""
+
     nome: str
     categoria_id: int
     ativo: bool = True
+    vendido_por_peso: bool = False
     id: int | None = None
 
 

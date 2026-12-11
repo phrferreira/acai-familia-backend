@@ -90,6 +90,7 @@ async def adicionar_item(
         body.quantidade,
         [a.para_pedido() for a in body.adicionais],
         body.observacao,
+        body.peso_kg,
     )
     return ComandaOut.de_entidade(comanda)
 
@@ -102,7 +103,9 @@ async def atualizar_item(
     ator: OperadorComandaDep,
     caso: AtualizarItemDep,
 ) -> ComandaOut:
-    comanda = await caso.executar(ator, comanda_id, item_id, body.quantidade, body.observacao)
+    comanda = await caso.executar(
+        ator, comanda_id, item_id, body.quantidade, body.observacao, body.peso_kg
+    )
     return ComandaOut.de_entidade(comanda)
 
 

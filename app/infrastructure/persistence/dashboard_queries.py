@@ -195,7 +195,16 @@ class SqlAlchemyDashboardQueries:
             select(
                 i.produto_id.label("produto_id"),
                 func.sum(i.quantidade).label("quantidade"),
-                func.sum(i.quantidade * (i.preco_unitario + adicionais)).label("receita"),
+                func.sum(
+                    i.quantidade
+                    * (
+                        case(
+                            (i.peso_kg.is_not(None), func.round(i.preco_unitario * i.peso_kg, 2)),
+                            else_=i.preco_unitario,
+                        )
+                        + adicionais
+                    )
+                ).label("receita"),
                 func.max(i.id).label("ultimo_item"),
             )
             .select_from(i)

@@ -204,7 +204,9 @@ async def ativar_adicional(
 async def criar_produto(
     body: ProdutoCreateIn, ator: GestorDep, caso: CriarProdutoDep
 ) -> ProdutoOut:
-    return ProdutoOut.de_dto(await caso.executar(ator, body.nome, body.categoria_id))
+    return ProdutoOut.de_dto(
+        await caso.executar(ator, body.nome, body.categoria_id, body.vendido_por_peso)
+    )
 
 
 @produtos.get("", response_model=PaginaProdutosOut)
@@ -234,7 +236,9 @@ async def obter_produto(produto_id: int, _: CurrentUser, caso: ObterProdutoDep) 
 async def atualizar_produto(
     produto_id: int, body: ProdutoUpdateIn, ator: GestorDep, caso: AtualizarProdutoDep
 ) -> ProdutoOut:
-    atualizado = await caso.executar(ator, produto_id, body.nome, body.categoria_id)
+    atualizado = await caso.executar(
+        ator, produto_id, body.nome, body.categoria_id, body.vendido_por_peso
+    )
     return ProdutoOut.de_dto(atualizado)
 
 

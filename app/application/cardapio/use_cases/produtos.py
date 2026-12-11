@@ -25,7 +25,9 @@ class CriarProduto:
     def __init__(self, uow: UnitOfWork) -> None:
         self._uow = uow
 
-    async def executar(self, ator: Usuario, nome: str, categoria_id: int) -> ProdutoComPrecos:
+    async def executar(
+        self, ator: Usuario, nome: str, categoria_id: int, vendido_por_peso: bool = False
+    ) -> ProdutoComPrecos:
         exigir_gestor(ator)
         categoria = await self._uow.cardapio.obter_categoria(categoria_id)
         if categoria is None:
@@ -35,14 +37,14 @@ class CriarProduto:
         if await self._uow.cardapio.obter_produto_por_nome(categoria_id, nome) is not None:
             raise NomeJaCadastrado("produto")
         produto = await self._uow.cardapio.adicionar_produto(
-            Produto(nome=nome, categoria_id=categoria_id)
+            Produto(nome=nome, categoria_id=categoria_id, vendido_por_peso=vendido_por_peso)
         )
         await self._uow.auditoria.registrar(
             ator.id_persistido,
             "criar",
             "produto",
             str(produto.id),
-            {"nome": nome, "categoria_id": categoria_id},
+            {"nome": nome, "categoria_id": categoria_id, "vendido_por_peso": vendido_por_peso},
         )
         await self._uow.commit()
         return ProdutoComPrecos(produto, [])
@@ -58,11 +60,13 @@ class AtualizarProduto:
         produto_id: int,
         nome: str | None = None,
         categoria_id: int | None = None,
+        vendido_por_peso: bool | None = None,
     ) -> ProdutoComPrecos:
         exigir_gestor(ator)
         produto = await self._uow.cardapio.obter_produto(produto_id)
         if produto is None:
             raise ProdutoNaoEncontrado
+        novo_por_peso = produto.vendido_por_peso if vendido_por_peso is None else vendido_por_peso
         novo_nome = nome if nome is not None else produto.nome
         nova_categoria = categoria_id if categoria_id is not None else produto.categoria_id
 
@@ -82,10 +86,13 @@ class AtualizarProduto:
             diff["nome"] = {"antes": produto.nome, "depois": novo_nome}
         if nova_categoria != produto.categoria_id:
             diff["categoria_id"] = {"antes": produto.categoria_id, "depois": nova_categoria}
+        if novo_por_peso != produto.vendido_por_peso:
+            diff["vendido_por_peso"] = {"antes": produto.vendido_por_peso, "depois": novo_por_peso}
         if not diff:
             return (await _com_precos(self._uow, [produto]))[0]
 
         produto.nome, produto.categoria_id = novo_nome, nova_categoria
+        produto.vendido_por_peso = novo_por_peso
         atualizado = await self._uow.cardapio.atualizar_produto(produto)
         await self._uow.auditoria.registrar(
             ator.id_persistido, "atualizar", "produto", str(produto_id), diff

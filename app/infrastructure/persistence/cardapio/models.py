@@ -10,6 +10,7 @@ from sqlalchemy import (
     Numeric,
     String,
     UniqueConstraint,
+    false,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -44,6 +45,7 @@ class ProdutoModel(Base):
     nome: Mapped[str] = mapped_column(String(120))
     categoria_id: Mapped[int] = mapped_column(ForeignKey("categorias.id"), index=True)
     ativo: Mapped[bool] = mapped_column(Boolean, default=True)
+    vendido_por_peso: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
 
 
