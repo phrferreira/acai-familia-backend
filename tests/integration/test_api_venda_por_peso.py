@@ -82,7 +82,9 @@ async def test_lanca_item_com_o_valor_digitado(
     assert item["subtotal"] == "19.67" and r.json()["total"] == "19.67"
 
 
-async def test_valor_soma_adicionais(client: AsyncClient, gerente: dict[str, str]) -> None:
+async def test_adicional_nao_soma_no_valor_da_balanca(
+    client: AsyncClient, gerente: dict[str, str]
+) -> None:
     c = await _cardapio(client, gerente)
     ad = (
         await client.post("/adicionais", json={"nome": "Granola", "preco": "2.50"}, headers=gerente)
@@ -98,7 +100,8 @@ async def test_valor_soma_adicionais(client: AsyncClient, gerente: dict[str, str
         adicionais=[{"adicional_id": ad, "quantidade": 2}],
     )
     assert r.status_code == 201, r.text
-    assert r.json()["total"] == "25.00"
+    assert r.json()["total"] == "20.00"  # o adicional já está no valor da balança
+    assert r.json()["itens"][0]["adicionais"][0]["preco_unitario"] == "0.00"
 
 
 async def test_item_unitario_usa_o_preco_do_cardapio(

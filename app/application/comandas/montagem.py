@@ -65,9 +65,11 @@ async def montar_item(
             raise AdicionalNaoEncontrado
         if not adicional.ativo:
             raise ItemComandaInvalido("adicional_inativo")
+        # Em produto por peso o adicional já está no valor da balança: não soma preço.
+        preco_adicional = Decimal("0.00") if produto.vendido_por_peso else adicional.preco
         congelados.append(
             AdicionalItem(
-                adicional.id_persistido, adicional.nome, adicional.preco, pedido.quantidade
+                adicional.id_persistido, adicional.nome, preco_adicional, pedido.quantidade
             )
         )
     return ItemComanda(
