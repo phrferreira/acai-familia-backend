@@ -38,13 +38,13 @@ Categorias, tamanhos, adicionais e produtos, todos com criar, listar, atualizar,
 `PUT /produtos/{id}/tamanhos/{tamanho_id}`. Item inativo some do atendimento mas o histórico fica.
 
 **Venda por peso** (açaí, creme, sorvete): produto com `vendido_por_peso: true` (em `POST/PATCH
-/produtos`) tem preço por **kg**, cadastrado num tamanho "Kg" (`PUT /produtos/{id}/tamanhos/{tamanho_id}`),
-e a ficha técnica dele é **por kg**. Ao lançar o item, mande `peso_kg` (3 casas, até 99,999) lido da
-balança; a quantidade é sempre 1. O subtotal é `preço do kg × peso` arredondado em centavos (meio para
-cima). `PATCH .../itens/{id}` aceita `peso_kg` para repesar. O item devolve `peso_kg` (nulo nos
-produtos unitários) e `preco_unitario` continua sendo o preço do kg congelado. Fechar a comanda baixa
-o estoque pelo peso (ficha × kg). Erros: `peso_obrigatorio`, `produto_nao_vendido_por_peso`,
-`quantidade_invalida_para_peso`, `item_nao_vendido_por_peso`, `peso_invalido`.
+/produtos`) não tem preço pronto. Ele precisa de um tamanho cadastrado só como vínculo
+(`PUT /produtos/{id}/tamanhos/{tamanho_id}`, pode ser R$ 0,00, nunca é usado como preço). Ao lançar o
+item, mande `valor` (o que a balança mostrou, de 0,01 a 9.999,99); a quantidade é sempre 1 e o valor
+vira o `preco_unitario` congelado. `PATCH .../itens/{id}` aceita `valor` para corrigir. Fechar a
+comanda baixa a ficha técnica do produto (por venda). Erros: `valor_obrigatorio`,
+`produto_nao_vendido_por_peso`, `quantidade_invalida_para_peso`, `item_nao_vendido_por_peso`,
+`valor_invalido`.
 
 ### 4. Estoque (admin/gerente)
 Insumos (`/estoque/insumos`), movimentações de entrada, saída e ajuste

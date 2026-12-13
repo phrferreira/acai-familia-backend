@@ -44,10 +44,9 @@ def validar_ficha(itens: Iterable[ItemFichaTecnica]) -> list[ItemFichaTecnica]:
 
 
 def calcular_consumo(
-    ficha: Iterable[ItemFichaTecnica], quantidade_vendida: int | Decimal
+    ficha: Iterable[ItemFichaTecnica], quantidade_vendida: int
 ) -> dict[int, Decimal]:
-    """Insumos (id -> quantidade) a baixar do estoque ao vender `quantidade_vendida` unidades
-    (ou kg, em produto vendido por peso, cuja ficha é por kg).
+    """Insumos (id -> quantidade) a baixar do estoque ao vender `quantidade_vendida` unidades.
 
     É o que o fechamento de comanda (Fase 2) chama. Soma itens do mesmo insumo, caso a ficha
     venha de mais de uma fonte (produto + adicionais).

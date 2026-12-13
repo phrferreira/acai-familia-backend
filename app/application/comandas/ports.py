@@ -33,9 +33,9 @@ class ComandaRepository(Protocol):
         item_id: int,
         quantidade: int,
         observacao: str | None,
-        peso_kg: Decimal | None = None,
+        valor: Decimal | None = None,
     ) -> None:
-        """`peso_kg=None` mantém o peso atual do item."""
+        """`valor=None` mantém o preço unitário atual do item."""
         ...
 
     async def remover_item(self, comanda_id: int, item_id: int) -> None: ...

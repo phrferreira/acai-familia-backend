@@ -31,7 +31,7 @@ class AdicionalItem:
 class ItemComanda(ComId):
     """Linha da comanda. `preco_unitario`, `nome_produto` e `nome_tamanho` são snapshots:
     renomear ou reprecificar o cardápio depois não altera o histórico. Em produto vendido por
-    peso, `quantidade` é sempre 1, `peso_kg` vem da balança e `preco_unitario` é o preço do kg."""
+    peso, `quantidade` é sempre 1 e `preco_unitario` é o valor que o atendente digitou."""
 
     produto_id: int
     tamanho_id: int
@@ -41,7 +41,6 @@ class ItemComanda(ComId):
     quantidade: int = 1
     observacao: str | None = None
     adicionais: list[AdicionalItem] = field(default_factory=list)
-    peso_kg: Decimal | None = None  # só em produto vendido por peso; `preco_unitario` é por kg
     id: int | None = None
 
 

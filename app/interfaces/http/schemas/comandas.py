@@ -21,8 +21,10 @@ ClienteNome = Annotated[str, StringConstraints(strip_whitespace=True, min_length
 ClienteContato = Annotated[str, StringConstraints(strip_whitespace=True, max_length=60)]
 Observacao = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
 QuantidadeItem = Annotated[StrictInt, Field(ge=1, le=99)]
-# Peso da balança em kg: > 0, até 3 casas (gramas) e 99,999 kg (o domínio revalida).
-PesoKg = Annotated[Decimal, Field(gt=0, le=Decimal("99.999"), max_digits=5, decimal_places=3)]
+# Valor digitado pelo atendente (o que a balança mostrou): > 0, 2 casas, até R$ 9.999,99.
+ValorInformado = Annotated[
+    Decimal, Field(gt=0, le=Decimal("9999.99"), max_digits=6, decimal_places=2)
+]
 
 
 class ComandaIn(EntradaEstrita):
@@ -46,22 +48,22 @@ class ItemIn(EntradaEstrita):
     quantidade: QuantidadeItem = 1
     adicionais: list[AdicionalPedidoIn] = Field(default_factory=list, max_length=20)
     observacao: Observacao | None = None
-    peso_kg: PesoKg | None = Field(
+    valor: ValorInformado | None = Field(
         default=None,
-        description="Peso da balança em kg. Obrigatório em produto vendido por peso "
-        "(a quantidade fica 1) e proibido nos demais.",
+        description="Valor que a balança mostrou. Obrigatório em produto vendido por peso "
+        "(a quantidade fica 1) e proibido nos demais, que usam o preço do cardápio.",
     )
 
 
 class ItemUpdateIn(EntradaEstrita):
     quantidade: QuantidadeItem | None = None
     observacao: Observacao | None = Field(default=None, description='"" limpa a observação')
-    peso_kg: PesoKg | None = Field(default=None, description="Novo peso (só item por peso)")
+    valor: ValorInformado | None = Field(default=None, description="Novo valor (só item por peso)")
 
     @model_validator(mode="after")
     def _ao_menos_um_campo(self) -> Self:
-        if self.quantidade is None and self.observacao is None and self.peso_kg is None:
-            raise ValueError("Informe ao menos um campo: quantidade, observacao ou peso_kg")
+        if self.quantidade is None and self.observacao is None and self.valor is None:
+            raise ValueError("Informe ao menos um campo: quantidade, observacao ou valor")
         return self
 
 
@@ -99,7 +101,6 @@ class ItemComandaOut(BaseModel):
     nome_tamanho: str
     quantidade: int
     preco_unitario: DinheiroOut
-    peso_kg: QuantidadeOut | None
     observacao: str | None
     adicionais: list[AdicionalItemOut]
     subtotal: DinheiroOut
@@ -114,7 +115,6 @@ class ItemComandaOut(BaseModel):
             nome_tamanho=i.nome_tamanho,
             quantidade=i.quantidade,
             preco_unitario=i.preco_unitario,
-            peso_kg=i.peso_kg,
             observacao=i.observacao,
             adicionais=[AdicionalItemOut.de_entidade(a) for a in i.adicionais],
             subtotal=subtotal_item(i),

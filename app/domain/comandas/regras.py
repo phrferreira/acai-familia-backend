@@ -1,19 +1,19 @@
 """Regras puras de comandas (sem I/O): totais, consumo de estoque e transições de status."""
 
 from collections.abc import Iterable, Mapping, Sequence
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 
 from app.domain.comandas.entities import Comanda, ItemComanda, StatusComanda
 from app.domain.estoque.entities import ItemFichaTecnica
 from app.domain.estoque.regras import calcular_consumo
 from app.domain.exceptions import OperacaoNaoPermitida, ValorInvalido
-from app.domain.shared import decimal_valido
+from app.domain.shared import validar_valor_monetario
 
 MAX_CLIENTE_NOME = 120
 MAX_CLIENTE_CONTATO = 60
 MAX_OBSERVACAO = 500
 MAX_QUANTIDADE_ITEM = 99
-MAX_PESO_KG = Decimal("99.999")
+MAX_VALOR_INFORMADO = Decimal("9999.99")
 
 
 def validar_cliente_nome(nome: str) -> str:
@@ -49,33 +49,18 @@ def validar_quantidade_item(quantidade: int) -> int:
     return quantidade
 
 
-def validar_peso_kg(peso_kg: Decimal) -> Decimal:
-    """Peso da balança: `Decimal` > 0, no máximo 3 casas (gramas) e até 99,999 kg."""
-    if (
-        not isinstance(peso_kg, Decimal)
-        or not decimal_valido(peso_kg, 3)
-        or not 0 < peso_kg <= MAX_PESO_KG
-    ):
-        raise ValorInvalido("peso_invalido")
-    return peso_kg
-
-
-def valor_do_peso(preco_kg: Decimal, peso_kg: Decimal) -> Decimal:
-    """Preço do kg × peso, em centavos (arredonda metade para cima, como a balança)."""
-    return (preco_kg * peso_kg).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+def validar_valor_informado(valor: Decimal) -> Decimal:
+    """Valor que o atendente digita (o que a balança mostrou): > 0, 2 casas, até R$ 9.999,99."""
+    validar_valor_monetario(valor, motivo="valor_invalido")
+    if valor > MAX_VALOR_INFORMADO:
+        raise ValorInvalido("valor_invalido")
+    return valor
 
 
 def subtotal_item(item: ItemComanda) -> Decimal:
-    """(valor base + Σ preço do adicional × qtd do adicional) × quantidade do item.
-
-    O valor base é o preço unitário ou, em item por peso, o preço do kg × o peso."""
+    """(preço unitário + Σ preço do adicional × qtd do adicional) × quantidade do item."""
     adicionais = sum((a.preco_unitario * a.quantidade for a in item.adicionais), start=Decimal("0"))
-    base = (
-        item.preco_unitario
-        if item.peso_kg is None
-        else valor_do_peso(item.preco_unitario, item.peso_kg)
-    )
-    return (base + adicionais) * item.quantidade
+    return (item.preco_unitario + adicionais) * item.quantidade
 
 
 def total_comanda(itens: Iterable[ItemComanda]) -> Decimal:
@@ -106,17 +91,12 @@ def consumo_da_comanda(
             consumo[insumo_id] = consumo.get(insumo_id, Decimal("0")) + qtd
 
     for item in itens:
-        # A ficha do produto por peso é por kg: o consumo é a ficha × o peso vendido.
-        base: int | Decimal = item.quantidade if item.peso_kg is None else item.peso_kg
-        somar(calcular_consumo(fichas_produto.get((item.produto_id, item.tamanho_id), ()), base))
+        ficha_produto = fichas_produto.get((item.produto_id, item.tamanho_id), ())
+        somar(calcular_consumo(ficha_produto, item.quantidade))
         for adicional in item.adicionais:
             ficha = fichas_adicional.get(adicional.adicional_id, ())
             somar(calcular_consumo(ficha, item.quantidade * adicional.quantidade))
-    # Peso × ficha pode passar de 3 casas: o estoque trabalha em gramas/mililitros inteiros.
-    arredondado = {
-        i: q.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP) for i, q in consumo.items()
-    }
-    return {i: q for i, q in arredondado.items() if q > 0}
+    return consumo
 
 
 def itens_sem_ficha(

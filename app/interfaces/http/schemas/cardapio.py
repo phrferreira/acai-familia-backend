@@ -99,7 +99,7 @@ class ProdutoCreateIn(EntradaEstrita):
     nome: Nome
     categoria_id: int
     vendido_por_peso: bool = Field(
-        default=False, description="Preço por kg (tamanho Kg); o valor sai do peso da balança"
+        default=False, description="Sem preço pronto: o atendente digita o valor da balança"
     )
 
 

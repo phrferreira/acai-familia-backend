@@ -76,7 +76,6 @@ class ItemComandaModel(Base):
         ),
         CheckConstraint("quantidade > 0", name="ck_itens_comanda_quantidade"),
         CheckConstraint("preco_unitario >= 0", name="ck_itens_comanda_preco"),
-        CheckConstraint("peso_kg IS NULL OR peso_kg > 0", name="ck_itens_comanda_peso"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -90,7 +89,6 @@ class ItemComandaModel(Base):
     quantidade: Mapped[int] = mapped_column(Integer)
     preco_unitario: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     observacao: Mapped[str | None] = mapped_column(String(500), nullable=True)
-    peso_kg: Mapped[Decimal | None] = mapped_column(Numeric(8, 3), nullable=True)
 
     adicionais: Mapped[list["ItemComandaAdicionalModel"]] = relationship(
         lazy="selectin",

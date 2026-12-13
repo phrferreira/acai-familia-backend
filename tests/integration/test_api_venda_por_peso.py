@@ -1,5 +1,4 @@
-"""Venda por peso pela API: cardápio (preço por kg), lançamento com o peso da balança,
-subtotal, baixa de estoque proporcional ao peso e validações."""
+"""Venda por peso pela API: produto sem preço pronto; o atendente digita o valor da balança."""
 
 import pytest
 from httpx import AsyncClient
@@ -14,10 +13,11 @@ async def gerente(auth_headers: AuthHeaders) -> dict[str, str]:
     return await auth_headers("gerente@acai.com", Papel.GERENTE)
 
 
-async def _cardapio_por_peso(client: AsyncClient, h: dict[str, str]) -> dict[str, int]:
-    """Produto por peso a R$ 45,00/kg (ficha: 1 kg de polpa por kg) e um unitário (Guaraçaí)."""
+async def _cardapio(client: AsyncClient, h: dict[str, str]) -> dict[str, int]:
+    """Produto por peso (vínculo com tamanho a R$ 0,00, ficha de 1 kg de polpa por venda) e um
+    unitário (Guaraçaí a R$ 6,00)."""
     cat = (await client.post("/categorias", json={"nome": "Açaí"}, headers=h)).json()["id"]
-    kg = (await client.post("/tamanhos", json={"nome": "Kg"}, headers=h)).json()["id"]
+    tam = (await client.post("/tamanhos", json={"nome": "Balança"}, headers=h)).json()["id"]
     r = await client.post(
         "/produtos",
         json={"nome": "Açaí no peso", "categoria_id": cat, "vendido_por_peso": True},
@@ -26,13 +26,13 @@ async def _cardapio_por_peso(client: AsyncClient, h: dict[str, str]) -> dict[str
     assert r.status_code == 201, r.text
     assert r.json()["vendido_por_peso"] is True
     produto = r.json()["id"]
-    r = await client.put(f"/produtos/{produto}/tamanhos/{kg}", json={"preco": "45.00"}, headers=h)
+    r = await client.put(f"/produtos/{produto}/tamanhos/{tam}", json={"preco": "0.00"}, headers=h)
     assert r.status_code == 200, r.text
     unit = (
         await client.post("/produtos", json={"nome": "Guaraçaí", "categoria_id": cat}, headers=h)
     ).json()
     assert unit["vendido_por_peso"] is False
-    await client.put(f"/produtos/{unit['id']}/tamanhos/{kg}", json={"preco": "6.00"}, headers=h)
+    await client.put(f"/produtos/{unit['id']}/tamanhos/{tam}", json={"preco": "6.00"}, headers=h)
     polpa = (
         await client.post(
             "/estoque/insumos",
@@ -47,12 +47,12 @@ async def _cardapio_por_peso(client: AsyncClient, h: dict[str, str]) -> dict[str
     )
     assert r.status_code == 201, r.text
     r = await client.put(
-        f"/produtos/{produto}/tamanhos/{kg}/ficha-tecnica",
-        json={"itens": [{"insumo_id": polpa, "quantidade": "1.000"}]},
+        f"/produtos/{produto}/tamanhos/{tam}/ficha-tecnica",
+        json={"itens": [{"insumo_id": polpa, "quantidade": "0.500"}]},
         headers=h,
     )
     assert r.status_code == 200, r.text
-    return {"produto": produto, "kg": kg, "unitario": unit["id"], "polpa": polpa}
+    return {"produto": produto, "tam": tam, "unitario": unit["id"], "polpa": polpa}
 
 
 async def _comanda(client: AsyncClient, h: dict[str, str]) -> int:
@@ -60,163 +60,142 @@ async def _comanda(client: AsyncClient, h: dict[str, str]) -> int:
     return int(r.json()["id"])
 
 
-async def test_lanca_item_por_peso_e_calcula_subtotal(
+async def _lancar(
+    client: AsyncClient, h: dict[str, str], cid: int, produto: int, tam: int, **extra: object
+):  # type: ignore[no-untyped-def]
+    return await client.post(
+        f"/comandas/{cid}/itens",
+        json={"produto_id": produto, "tamanho_id": tam, **extra},
+        headers=h,
+    )
+
+
+async def test_lanca_item_com_o_valor_digitado(
     client: AsyncClient, gerente: dict[str, str]
 ) -> None:
-    c = await _cardapio_por_peso(client, gerente)
+    c = await _cardapio(client, gerente)
     cid = await _comanda(client, gerente)
-    r = await client.post(
-        f"/comandas/{cid}/itens",
-        json={"produto_id": c["produto"], "tamanho_id": c["kg"], "peso_kg": "0.437"},
-        headers=gerente,
-    )
+    r = await _lancar(client, gerente, cid, c["produto"], c["tam"], valor="19.67")
     assert r.status_code == 201, r.text
     item = r.json()["itens"][0]
-    assert item["peso_kg"] == "0.437" and item["quantidade"] == 1
-    assert item["preco_unitario"] == "45.00"  # preço do kg congelado
+    assert item["quantidade"] == 1 and item["preco_unitario"] == "19.67"
     assert item["subtotal"] == "19.67" and r.json()["total"] == "19.67"
 
 
-async def test_item_unitario_tem_peso_nulo(client: AsyncClient, gerente: dict[str, str]) -> None:
-    c = await _cardapio_por_peso(client, gerente)
+async def test_valor_soma_adicionais(client: AsyncClient, gerente: dict[str, str]) -> None:
+    c = await _cardapio(client, gerente)
+    ad = (
+        await client.post("/adicionais", json={"nome": "Granola", "preco": "2.50"}, headers=gerente)
+    ).json()["id"]
     cid = await _comanda(client, gerente)
-    r = await client.post(
-        f"/comandas/{cid}/itens",
-        json={"produto_id": c["unitario"], "tamanho_id": c["kg"], "quantidade": 2},
-        headers=gerente,
+    r = await _lancar(
+        client,
+        gerente,
+        cid,
+        c["produto"],
+        c["tam"],
+        valor="20.00",
+        adicionais=[{"adicional_id": ad, "quantidade": 2}],
     )
     assert r.status_code == 201, r.text
-    assert r.json()["itens"][0]["peso_kg"] is None and r.json()["total"] == "12.00"
+    assert r.json()["total"] == "25.00"
+
+
+async def test_item_unitario_usa_o_preco_do_cardapio(
+    client: AsyncClient, gerente: dict[str, str]
+) -> None:
+    c = await _cardapio(client, gerente)
+    cid = await _comanda(client, gerente)
+    r = await _lancar(client, gerente, cid, c["unitario"], c["tam"], quantidade=2)
+    assert r.status_code == 201, r.text
+    assert r.json()["total"] == "12.00"
 
 
 @pytest.mark.parametrize(
     ("corpo", "motivo"),
     [
-        ({}, "peso_obrigatorio"),
-        ({"peso_kg": "0.437", "quantidade": 2}, "quantidade_invalida_para_peso"),
+        ({}, "valor_obrigatorio"),
+        ({"valor": "19.67", "quantidade": 2}, "quantidade_invalida_para_peso"),
     ],
 )
-async def test_produto_por_peso_exige_peso_e_quantidade_1(
+async def test_produto_por_peso_exige_valor_e_quantidade_1(
     client: AsyncClient, gerente: dict[str, str], corpo: dict[str, object], motivo: str
 ) -> None:
-    c = await _cardapio_por_peso(client, gerente)
+    c = await _cardapio(client, gerente)
     cid = await _comanda(client, gerente)
-    r = await client.post(
-        f"/comandas/{cid}/itens",
-        json={"produto_id": c["produto"], "tamanho_id": c["kg"], **corpo},
-        headers=gerente,
-    )
+    r = await _lancar(client, gerente, cid, c["produto"], c["tam"], **corpo)
     assert r.status_code == 422, r.text
     assert motivo in r.text
 
 
-async def test_produto_unitario_recusa_peso(client: AsyncClient, gerente: dict[str, str]) -> None:
-    c = await _cardapio_por_peso(client, gerente)
+async def test_produto_unitario_recusa_valor(client: AsyncClient, gerente: dict[str, str]) -> None:
+    c = await _cardapio(client, gerente)
     cid = await _comanda(client, gerente)
-    r = await client.post(
-        f"/comandas/{cid}/itens",
-        json={"produto_id": c["unitario"], "tamanho_id": c["kg"], "peso_kg": "0.300"},
-        headers=gerente,
-    )
+    r = await _lancar(client, gerente, cid, c["unitario"], c["tam"], valor="6.00")
     assert r.status_code == 422, r.text
     assert "produto_nao_vendido_por_peso" in r.text
 
 
-@pytest.mark.parametrize("peso", ["0", "-1", "0.0001", "100", "abc"])
-async def test_peso_invalido_e_recusado(
-    client: AsyncClient, gerente: dict[str, str], peso: str
+@pytest.mark.parametrize("valor", ["0", "-1", "0.001", "10000", "abc"])
+async def test_valor_invalido_e_recusado(
+    client: AsyncClient, gerente: dict[str, str], valor: str
 ) -> None:
-    c = await _cardapio_por_peso(client, gerente)
+    c = await _cardapio(client, gerente)
     cid = await _comanda(client, gerente)
-    r = await client.post(
-        f"/comandas/{cid}/itens",
-        json={"produto_id": c["produto"], "tamanho_id": c["kg"], "peso_kg": peso},
-        headers=gerente,
-    )
+    r = await _lancar(client, gerente, cid, c["produto"], c["tam"], valor=valor)
     assert r.status_code == 422, r.text
 
 
-async def test_atualiza_o_peso_do_item(client: AsyncClient, gerente: dict[str, str]) -> None:
-    c = await _cardapio_por_peso(client, gerente)
+async def test_corrige_o_valor_do_item(client: AsyncClient, gerente: dict[str, str]) -> None:
+    c = await _cardapio(client, gerente)
     cid = await _comanda(client, gerente)
-    r = await client.post(
-        f"/comandas/{cid}/itens",
-        json={"produto_id": c["produto"], "tamanho_id": c["kg"], "peso_kg": "0.437"},
-        headers=gerente,
-    )
+    r = await _lancar(client, gerente, cid, c["produto"], c["tam"], valor="19.67")
     item_id = r.json()["itens"][0]["id"]
     r = await client.patch(
-        f"/comandas/{cid}/itens/{item_id}", json={"peso_kg": "0.500"}, headers=gerente
+        f"/comandas/{cid}/itens/{item_id}", json={"valor": "22.50"}, headers=gerente
     )
     assert r.status_code == 200, r.text
-    assert r.json()["itens"][0]["peso_kg"] == "0.500" and r.json()["total"] == "22.50"
-    # quantidade > 1 não vale em item por peso
+    assert r.json()["itens"][0]["preco_unitario"] == "22.50" and r.json()["total"] == "22.50"
     r = await client.patch(
         f"/comandas/{cid}/itens/{item_id}", json={"quantidade": 2}, headers=gerente
     )
     assert r.status_code == 422, r.text
-    # observação não mexe no peso
     r = await client.patch(
         f"/comandas/{cid}/itens/{item_id}", json={"observacao": "sem granola"}, headers=gerente
     )
-    assert r.status_code == 200 and r.json()["itens"][0]["peso_kg"] == "0.500"
+    assert r.status_code == 200 and r.json()["itens"][0]["preco_unitario"] == "22.50"
 
 
-async def test_peso_so_em_item_por_peso_na_atualizacao(
+async def test_valor_so_em_item_por_peso_na_atualizacao(
     client: AsyncClient, gerente: dict[str, str]
 ) -> None:
-    c = await _cardapio_por_peso(client, gerente)
+    c = await _cardapio(client, gerente)
     cid = await _comanda(client, gerente)
-    r = await client.post(
-        f"/comandas/{cid}/itens",
-        json={"produto_id": c["unitario"], "tamanho_id": c["kg"]},
-        headers=gerente,
-    )
+    r = await _lancar(client, gerente, cid, c["unitario"], c["tam"])
     item_id = r.json()["itens"][0]["id"]
     r = await client.patch(
-        f"/comandas/{cid}/itens/{item_id}", json={"peso_kg": "1.000"}, headers=gerente
+        f"/comandas/{cid}/itens/{item_id}", json={"valor": "9.00"}, headers=gerente
     )
     assert r.status_code == 422, r.text
     assert "item_nao_vendido_por_peso" in r.text
 
 
-async def test_fechar_baixa_estoque_proporcional_ao_peso(
+async def test_fechar_baixa_a_ficha_do_produto(
     client: AsyncClient, gerente: dict[str, str]
 ) -> None:
-    c = await _cardapio_por_peso(client, gerente)
+    c = await _cardapio(client, gerente)
     await abrir_caixa_api(client, gerente)
     cid = await _comanda(client, gerente)
-    await client.post(
-        f"/comandas/{cid}/itens",
-        json={"produto_id": c["produto"], "tamanho_id": c["kg"], "peso_kg": "0.437"},
-        headers=gerente,
-    )
+    await _lancar(client, gerente, cid, c["produto"], c["tam"], valor="19.67")
     r = await fechar_comanda_api(client, gerente, cid)
     assert r.status_code == 200, r.text
     assert r.json()["total"] == "19.67"
-    assert r.json()["itens_sem_ficha"] == []
     insumo = (await client.get(f"/estoque/insumos/{c['polpa']}", headers=gerente)).json()
-    assert insumo["estoque_atual"] == "9.563"  # 10,000 − 0,437
-
-
-async def test_estoque_insuficiente_considera_o_peso(
-    client: AsyncClient, gerente: dict[str, str]
-) -> None:
-    c = await _cardapio_por_peso(client, gerente)
-    await abrir_caixa_api(client, gerente)
-    cid = await _comanda(client, gerente)
-    await client.post(
-        f"/comandas/{cid}/itens",
-        json={"produto_id": c["produto"], "tamanho_id": c["kg"], "peso_kg": "10.500"},
-        headers=gerente,
-    )
-    r = await fechar_comanda_api(client, gerente, cid)
-    assert r.status_code == 409, r.text
-    assert "estoque_insuficiente" in r.text
+    assert insumo["estoque_atual"] == "9.500"
 
 
 async def test_alterar_produto_para_por_peso(client: AsyncClient, gerente: dict[str, str]) -> None:
-    c = await _cardapio_por_peso(client, gerente)
+    c = await _cardapio(client, gerente)
     r = await client.patch(
         f"/produtos/{c['unitario']}", json={"vendido_por_peso": True}, headers=gerente
     )
@@ -225,21 +204,12 @@ async def test_alterar_produto_para_por_peso(client: AsyncClient, gerente: dict[
     assert r.status_code == 422
 
 
-async def test_dashboard_soma_a_receita_do_item_por_peso(
-    client: AsyncClient, gerente: dict[str, str]
-) -> None:
-    # Peso fora da fronteira de arredondamento: o SQLite dos testes soma em ponto flutuante
-    # (no PostgreSQL, `numeric`, o centavo é exato).
-    c = await _cardapio_por_peso(client, gerente)
+async def test_dashboard_usa_o_valor_digitado(client: AsyncClient, gerente: dict[str, str]) -> None:
+    c = await _cardapio(client, gerente)
     await abrir_caixa_api(client, gerente)
     cid = await _comanda(client, gerente)
-    await client.post(
-        f"/comandas/{cid}/itens",
-        json={"produto_id": c["produto"], "tamanho_id": c["kg"], "peso_kg": "0.400"},
-        headers=gerente,
-    )
+    await _lancar(client, gerente, cid, c["produto"], c["tam"], valor="18.00")
     assert (await fechar_comanda_api(client, gerente, cid)).status_code == 200
     r = await client.get("/dashboard/vendas/mais-vendidos", headers=gerente)
     assert r.status_code == 200, r.text
     assert r.json()["itens"][0]["receita"] == "18.00"
-    assert r.json()["itens"][0]["quantidade"] == 1
